@@ -68,12 +68,13 @@ final class WindowModel: ObservableObject {
 }
 
 enum ShellEnvironment {
-    static func load() -> [String: String] {
-        let initial = ProcessInfo.processInfo.environment
+    static func load(initial: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
         let process = Process()
+        process.environment = initial
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["--login", "-c", "if [ -f ~/.zshrc ]; then source ~/.zshrc; fi; printenv -0"]
+        let marker = "STANDARD_OTTER_ENV_" + UUID().uuidString
+        process.arguments = ["--login", "-c", "if [ -f ~/.zshrc ]; then source ~/.zshrc; fi; printf '\\0%s\\0' '\(marker)'; /usr/bin/env -0"]
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { return initial }
@@ -82,9 +83,11 @@ enum ShellEnvironment {
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         timeout.cancel()
-        guard process.terminationStatus == 0 else { return initial }
+        // Startup files may print text before the environment.
+        let delimiter = Data("\0\(marker)\0".utf8)
+        guard process.terminationStatus == 0, let start = data.range(of: delimiter)?.upperBound else { return initial }
         var environment = initial
-        for entry in String(decoding: data, as: UTF8.self).split(separator: "\0") {
+        for entry in String(decoding: data[start...], as: UTF8.self).split(separator: "\0") {
             guard let separator = entry.firstIndex(of: "=") else { continue }
             let key = String(entry[..<separator])
             if !key.isEmpty && key != "_" { environment[key] = String(entry[entry.index(after: separator)...]) }
