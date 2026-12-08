@@ -5,11 +5,15 @@ APP := release/Standard Otter.app
 build:
 	swift build -c release --arch arm64 --arch x86_64
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
-	cp .build/out/Products/Release/StandardOtter "$(APP)/Contents/MacOS/StandardOtter"
+	@set -e; \
+	bin_dir="$$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"; \
+	cp "$$bin_dir/StandardOtter" "$(APP)/Contents/MacOS/StandardOtter"; \
+	for bundle in "$$bin_dir"/*.bundle; do \
+		[ ! -d "$$bundle" ] || cp -R "$$bundle" "$(APP)/Contents/Resources/"; \
+	done
 	cp StandardOtter.icns "$(APP)/Contents/Resources/StandardOtter.icns"
 	cp scripts/Info.plist "$(APP)/Contents/Info.plist"
 	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" "$(APP)/Contents/Info.plist"
-	@for bundle in .build/out/Products/Release/*.bundle; do [ ! -d "$$bundle" ] || cp -R "$$bundle" "$(APP)/Contents/Resources/"; done
 
 run: build
 	open "$(APP)"
