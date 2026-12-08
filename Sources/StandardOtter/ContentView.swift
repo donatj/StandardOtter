@@ -34,6 +34,12 @@ struct ContentView: View {
                 if !model.state.status.isEmpty {
                     Text(model.state.status).font(.caption).foregroundStyle(model.state.failed ? .red : .secondary)
                 }
+                Button { model.runNow() } label: {
+                    Image(systemName: "play.fill")
+                }
+                .buttonStyle(.plain)
+                .help("Run")
+                .accessibilityLabel("Run")
                 Button { model.state.optionsVisible.toggle(); model.changed?() } label: {
                     Image(systemName: "slider.horizontal.3")
                 }

@@ -36,25 +36,32 @@ final class WindowModel: ObservableObject {
         work?.cancel()
         waiting = true
         changed?()
-        let task = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            if self.state.stopPrevious { self.runner.stopAll() }
-            let command = self.state.command
-            let input = self.state.input
-            self.runner.run(command: command, input: input) { [weak self] result in
-                DispatchQueue.main.async {
-                    guard let self, self.generation == runID else { return }
-                    self.state.stdout = result.stdout
-                    self.state.stderr = result.stderr
-                    self.state.status = result.status
-                    self.state.failed = result.failed
-                    self.waiting = false
-                    self.changed?()
-                }
-            }
-        }
+        let task = DispatchWorkItem { [weak self] in self?.startRun(runID: runID) }
         work = task
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: task)
+    }
+
+    func runNow() {
+        work?.cancel()
+        work = nil
+        generation += 1
+        waiting = true
+        startRun(runID: generation)
+    }
+
+    private func startRun(runID: Int) {
+        if state.stopPrevious { runner.stopAll() }
+        runner.run(command: state.command, input: state.input) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self, self.generation == runID else { return }
+                self.state.stdout = result.stdout
+                self.state.stderr = result.stderr
+                self.state.status = result.status
+                self.state.failed = result.failed
+                self.waiting = false
+                self.changed?()
+            }
+        }
     }
 
     func stop() { work?.cancel(); generation += 1; runner.stopAll() }

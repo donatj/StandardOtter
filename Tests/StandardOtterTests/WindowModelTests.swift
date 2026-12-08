@@ -40,6 +40,40 @@ final class WindowModelTests: XCTestCase {
         model.stop()
     }
 
+    func testManualRunUsesCurrentCommandAndCancelsPendingRun() async throws {
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: marker) }
+        let model = WindowModel(state: SavedWindow(), environment: ProcessInfo.processInfo.environment)
+        model.inputChanged("current input")
+        model.state.command = "/bin/sh -c \"printf x >> '\(marker.path)'; cat\""
+        model.runNow()
+        model.state.command = "/usr/bin/printf wrong"
+        try await Task.sleep(nanoseconds: 1_100_000_000)
+        XCTAssertEqual(model.state.stdout, "current input")
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "x")
+        XCTAssertFalse(model.waiting)
+        model.stop()
+    }
+
+    func testManualRunHonorsPreviousRunOption() async throws {
+        for stopPrevious in [false, true] {
+            let marker = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: marker) }
+            var state = SavedWindow()
+            state.stopPrevious = stopPrevious
+            state.command = "/bin/sh -c \"sleep 1; printf finished > '\(marker.path)'\""
+            let model = WindowModel(state: state, environment: ProcessInfo.processInfo.environment)
+            model.runNow()
+            try await Task.sleep(nanoseconds: 200_000_000)
+            model.state.command = "/usr/bin/printf latest"
+            model.runNow()
+            try await Task.sleep(nanoseconds: 1_300_000_000)
+            XCTAssertEqual(model.state.stdout, "latest")
+            XCTAssertEqual(FileManager.default.fileExists(atPath: marker.path), !stopPrevious)
+            model.stop()
+        }
+    }
+
     func testOlderRunCannotReplaceNewOutput() async throws {
         var state = SavedWindow()
         state.command = "/bin/sh -c 'sleep 2; printf stale'"
