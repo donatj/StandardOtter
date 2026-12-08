@@ -11,7 +11,14 @@ build:
 	for bundle in "$$bin_dir"/*.bundle; do \
 		[ ! -d "$$bundle" ] || cp -R "$$bundle" "$(APP)/Contents/Resources/"; \
 	done
-	cp StandardOtter.icns "$(APP)/Contents/Resources/StandardOtter.icns"
+	rm -rf .build/icon-resources
+	mkdir -p .build/icon-resources
+	xcrun actool "$(CURDIR)/StandardOtter.icon" --compile "$(CURDIR)/.build/icon-resources" \
+		--platform macosx --target-device mac --minimum-deployment-target 26.0 \
+		--app-icon StandardOtter --output-format human-readable-text \
+		--output-partial-info-plist "$(CURDIR)/.build/icon-info.plist"
+	rm -f .build/icon-resources/StandardOtter.icns "$(APP)/Contents/Resources/StandardOtter.icns"
+	cp .build/icon-resources/Assets.car "$(APP)/Contents/Resources/Assets.car"
 	cp scripts/Info.plist "$(APP)/Contents/Info.plist"
 	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" "$(APP)/Contents/Info.plist"
 

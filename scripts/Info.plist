@@ -5,10 +5,10 @@
   <key>CFBundleDisplayName</key><string>Standard Otter</string>
   <key>CFBundleIdentifier</key><string>com.donatstudios.StandardOtter</string>
   <key>CFBundleExecutable</key><string>StandardOtter</string>
-  <key>CFBundleIconFile</key><string>StandardOtter.icns</string>
+  <key>CFBundleIconName</key><string>StandardOtter</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.3.0</string>
   <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
