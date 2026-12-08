@@ -1,5 +1,4 @@
-/node_modules/
-/css/
-/js/
-/.sass-cache
-/release
+.DS_Store
+.build/
+.swiftpm/
+release/

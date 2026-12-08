@@ -1,12 +1,10 @@
 version: 2
 updates:
-- package-ecosystem: npm
+- package-ecosystem: "github-actions"
   directory: "/"
   schedule:
     interval: monthly
-  open-pull-requests-limit: 5
-  versioning-strategy: "increase"
-- package-ecosystem: "github-actions"
+- package-ecosystem: "swift"
   directory: "/"
   schedule:
     interval: monthly

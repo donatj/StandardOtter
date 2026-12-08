@@ -1,0 +1,49 @@
+import Foundation
+
+enum CommandLineError: LocalizedError {
+    case unfinishedQuote
+    case unfinishedEscape
+
+    var errorDescription: String? {
+        switch self {
+        case .unfinishedQuote: return "The command has an unfinished quote."
+        case .unfinishedEscape: return "The command ends with an unfinished escape."
+        }
+    }
+}
+
+/// Split arguments without running a shell or interpreting shell operators.
+enum CommandLineParser {
+    static func parse(_ source: String) throws -> [String] {
+        var arguments: [String] = []
+        var current = ""
+        var quote: Character?
+        var escaped = false
+        var started = false
+        for character in source {
+            if escaped {
+                current.append(character)
+                escaped = false
+                started = true
+            } else if character == "\\" && quote != "'" {
+                escaped = true
+                started = true
+            } else if let activeQuote = quote {
+                if character == activeQuote { quote = nil } else { current.append(character) }
+                started = true
+            } else if character == "'" || character == "\"" {
+                quote = character
+                started = true
+            } else if character.isWhitespace {
+                if started { arguments.append(current); current = ""; started = false }
+            } else {
+                current.append(character)
+                started = true
+            }
+        }
+        if escaped { throw CommandLineError.unfinishedEscape }
+        if quote != nil { throw CommandLineError.unfinishedQuote }
+        if started { arguments.append(current) }
+        return arguments
+    }
+}
