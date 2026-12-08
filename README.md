@@ -6,7 +6,7 @@ Run a command with text on standard input. Edit the input to run it again. Stand
 
 ## Build and run
 
-Standard Otter is a native macOS app. It requires macOS 14 or later and a current Xcode installation.
+Standard Otter is a native macOS app. It requires macOS 15 or later and a current Xcode installation.
 
 ```sh
 make run

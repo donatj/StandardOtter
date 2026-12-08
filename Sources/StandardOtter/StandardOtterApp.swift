@@ -7,7 +7,10 @@ struct StandardOtterApp: App {
 
     var body: some Scene {
         Settings { EmptyView() }
+            .defaultLaunchBehavior(.suppressed)
+            .restorationBehavior(.disabled)
             .commands {
+                CommandGroup(replacing: .appSettings) { }
                 CommandGroup(replacing: .newItem) {
                     Button("New Window") { delegate.newWindow() }
                         .keyboardShortcut("n")
