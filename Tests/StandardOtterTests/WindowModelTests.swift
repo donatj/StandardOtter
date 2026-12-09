@@ -37,18 +37,40 @@ final class WindowModelTests: XCTestCase {
         XCTAssertNil(SessionCodec.decode(Data("not a session".utf8)))
     }
 
-    func testRunStateRejectsOldCompletions() {
-        let first = RunState().requesting()
+    func testWindowStateRejectsOldCompletionsAndDelayedStarts() {
+        let initial = WindowState(saved: SavedWindow(), environmentReady: true)
+        let first = initial.requesting()
         let second = first.requesting()
-        XCTAssertNil(second.finishing(first.generation))
+        let result = RunResult(stdout: "old", stderr: "", status: "OK", failed: false)
+        XCTAssertNil(second.starting(first.generation, directory: "/tmp"))
+        XCTAssertNil(second.finishing(first.generation, result: result))
         XCTAssertTrue(second.waiting)
-        XCTAssertEqual(second.finishing(second.generation)?.waiting, false)
-        XCTAssertNil(second.stopping().finishing(second.generation))
+        XCTAssertEqual(second.finishing(second.generation, result: result)?.waiting, false)
+        XCTAssertNil(second.stopping().finishing(second.generation, result: result))
+    }
+
+    func testWindowStateQueuesOriginalRequestsAsValues() throws {
+        var saved = SavedWindow()
+        saved.command = "first"
+        let initial = WindowState(saved: saved, environmentReady: false).requesting()
+        let queued = try XCTUnwrap(initial.starting(initial.generation, directory: "/tmp")).0
+        var edited = queued.saved
+        edited.command = "second"
+        let changed = queued.replacingSaved(edited)
+        let requested = changed.requesting()
+        let queuedAgain = try XCTUnwrap(requested.starting(requested.generation, directory: "/tmp")).0
+        let (ready, requests) = try XCTUnwrap(queuedAgain.settingEnvironment(usedFallback: false))
+        XCTAssertEqual(requests.map(\.command), ["first", "second"])
+        XCTAssertTrue(ready.pendingRuns.isEmpty)
+        XCTAssertFalse(initial.environmentReady)
+        XCTAssertEqual(initial.saved.command, "first")
     }
 
     func testWorkingDirectoryResolution() {
         XCTAssertEqual(WorkingDirectory.resolve(nil, home: "/Users/example"), "/Users/example")
         XCTAssertEqual(WorkingDirectory.resolve("", home: "/Users/example"), "/Users/example")
+        XCTAssertEqual(WorkingDirectory.resolve("~", home: "/Users/example"), "/Users/example")
+        XCTAssertEqual(WorkingDirectory.resolve("~/work", home: "/Users/example"), "/Users/example/work")
         XCTAssertEqual(WorkingDirectory.resolve("projects/../work", home: "/Users/example"), "/Users/example/work")
         XCTAssertEqual(WorkingDirectory.resolve("/tmp/one/../two", home: "/Users/example"), "/tmp/two")
     }

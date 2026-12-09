@@ -24,34 +24,19 @@ struct SavedWindow: Codable, Identifiable {
     }
 }
 
-struct RunState {
-    private(set) var generation = 0
-    private(set) var waiting = false
-
-    func requesting() -> RunState {
-        RunState(generation: generation + 1, waiting: true)
-    }
-
-    func finishing(_ id: Int) -> RunState? {
-        guard id == generation else { return nil }
-        return RunState(generation: generation, waiting: false)
-    }
-
-    func stopping() -> RunState {
-        RunState(generation: generation + 1, waiting: false)
-    }
-}
-
 enum WorkingDirectory {
     static func resolve(_ value: String?, home: String) -> String {
         guard let value, !value.isEmpty else { return home }
-        let path = (value as NSString).expandingTildeInPath
+        if value == "~" { return home }
+        let path = value.hasPrefix("~/")
+            ? (home as NSString).appendingPathComponent(String(value.dropFirst(2)))
+            : (value as NSString).expandingTildeInPath
         if path.hasPrefix("/") { return (path as NSString).standardizingPath }
         return ((home as NSString).appendingPathComponent(path) as NSString).standardizingPath
     }
 }
 
-private struct RunRequest {
+struct RunRequest {
     let id: Int
     let command: String
     let input: String
@@ -59,57 +44,116 @@ private struct RunRequest {
     let stopPrevious: Bool
 }
 
+struct WindowState {
+    private(set) var saved: SavedWindow
+    private(set) var generation = 0
+    private(set) var waiting = false
+    private(set) var environmentReady: Bool
+    private(set) var environmentWarning: Bool
+    private(set) var pendingRuns: [RunRequest] = []
+
+    init(saved: SavedWindow, environmentReady: Bool, environmentWarning: Bool = false) {
+        self.saved = saved
+        self.environmentReady = environmentReady
+        self.environmentWarning = environmentWarning
+    }
+
+    func replacingSaved(_ saved: SavedWindow) -> WindowState {
+        var next = self
+        next.saved = saved
+        return next
+    }
+
+    func requesting() -> WindowState {
+        var next = self
+        next.generation += 1
+        next.waiting = true
+        return next
+    }
+
+    func starting(_ id: Int, directory: String) -> (WindowState, RunRequest?)? {
+        guard id == generation else { return nil }
+        let request = RunRequest(id: id, command: saved.command, input: saved.input,
+                                 directory: directory,
+                                 stopPrevious: saved.stopPrevious)
+        guard !environmentReady else { return (self, request) }
+        var next = self
+        next.pendingRuns.append(request)
+        return (next, nil)
+    }
+
+    func settingEnvironment(usedFallback: Bool) -> (WindowState, [RunRequest])? {
+        guard !environmentReady else { return nil }
+        var next = self
+        next.environmentReady = true
+        next.environmentWarning = usedFallback
+        next.pendingRuns.removeAll()
+        return (next, pendingRuns)
+    }
+
+    func finishing(_ id: Int, result: RunResult) -> WindowState? {
+        guard id == generation else { return nil }
+        var next = self
+        next.saved = saved.applying(result)
+        next.waiting = false
+        return next
+    }
+
+    func stopping() -> WindowState {
+        var next = self
+        next.generation += 1
+        next.waiting = false
+        next.pendingRuns.removeAll()
+        return next
+    }
+}
+
 @MainActor
 final class WindowModel: ObservableObject {
-    @Published var state: SavedWindow
-    @Published private var runState = RunState()
-    @Published private(set) var environmentWarning: Bool
-    var waiting: Bool { runState.waiting }
+    @Published private var snapshot: WindowState
+    var state: SavedWindow {
+        get { snapshot.saved }
+        set { snapshot = snapshot.replacingSaved(newValue) }
+    }
+    var waiting: Bool { snapshot.waiting }
+    var environmentWarning: Bool { snapshot.environmentWarning }
     private var runner: ProcessRunner?
-    private var work: DispatchWorkItem?
-    private var pendingRuns: [RunRequest] = []
     var changed: (() -> Void)?
 
     init(state: SavedWindow, environment: [String: String]?, environmentWarning: Bool = false) {
-        self.state = state
-        self.environmentWarning = environmentWarning
+        self.snapshot = WindowState(saved: state, environmentReady: environment != nil, environmentWarning: environmentWarning)
         self.runner = environment.map { ProcessRunner(environment: $0) }
     }
 
     func setEnvironment(_ environment: [String: String], usedFallback: Bool = false) {
-        guard runner == nil else { return }
+        guard let (next, requests) = snapshot.settingEnvironment(usedFallback: usedFallback) else { return }
         runner = ProcessRunner(environment: environment)
-        environmentWarning = usedFallback
-        let requests = pendingRuns
-        pendingRuns.removeAll()
+        snapshot = next
         for request in requests { execute(request) }
     }
 
     func inputChanged(_ text: String) {
         guard state.input != text else { return }
-        state.input = text
-        runState = runState.requesting()
-        let runID = runState.generation
-        work?.cancel()
+        var saved = snapshot.saved
+        saved.input = text
+        let next = snapshot.replacingSaved(saved).requesting()
+        snapshot = next
+        let runID = next.generation
         changed?()
-        let task = DispatchWorkItem { [weak self] in self?.startRun(runID: runID) }
-        work = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: task)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.startRun(runID: runID) }
     }
 
     func runNow() {
-        work?.cancel()
-        work = nil
-        runState = runState.requesting()
-        startRun(runID: runState.generation)
+        snapshot = snapshot.requesting()
+        startRun(runID: snapshot.generation)
     }
 
     private func startRun(runID: Int) {
-        let request = RunRequest(id: runID, command: state.command, input: state.input,
-                                 directory: WorkingDirectory.resolve(state.workingDirectory, home: NSHomeDirectory()),
-                                 stopPrevious: state.stopPrevious)
-        guard runner != nil else { pendingRuns.append(request); return }
-        execute(request)
+        guard runID == snapshot.generation else { return }
+        let directory = WorkingDirectory.resolve(state.workingDirectory, home: NSHomeDirectory())
+        guard let (next, request) = snapshot.starting(runID, directory: directory) else { return }
+        snapshot = next
+        if let request { execute(request) }
     }
 
     private func execute(_ request: RunRequest) {
@@ -117,13 +161,12 @@ final class WindowModel: ObservableObject {
         if request.stopPrevious { runner.stopAll() }
         runner.run(command: request.command, input: request.input, workingDirectory: request.directory) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self, let next = self.runState.finishing(request.id) else { return }
-                self.state = self.state.applying(result)
-                self.runState = next
+                guard let self, let next = self.snapshot.finishing(request.id, result: result) else { return }
+                self.snapshot = next
                 self.changed?()
             }
         }
     }
 
-    func stop() { work?.cancel(); pendingRuns.removeAll(); runState = runState.stopping(); runner?.stopAll() }
+    func stop() { snapshot = snapshot.stopping(); runner?.stopAll() }
 }
