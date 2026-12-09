@@ -14,6 +14,7 @@ final class WindowModelTests: XCTestCase {
         state.stopPrevious = true
         state.optionsVisible = true
         state.frame = "{{10, 20}, {800, 600}}"
+        state.workingDirectory = "/tmp"
         let decoded = try JSONDecoder().decode(SavedWindow.self, from: JSONEncoder().encode(state))
         XCTAssertEqual(decoded.input, state.input)
         XCTAssertEqual(decoded.command, state.command)
@@ -24,6 +25,63 @@ final class WindowModelTests: XCTestCase {
         XCTAssertTrue(decoded.stopPrevious)
         XCTAssertTrue(decoded.optionsVisible)
         XCTAssertEqual(decoded.frame, state.frame)
+        XCTAssertEqual(decoded.workingDirectory, state.workingDirectory)
+    }
+
+    func testSessionCodecHandlesMissingOptionalDirectoryAndInvalidData() throws {
+        let encoded = try SessionCodec.encode([SavedWindow()])
+        var windows = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
+        windows[0].removeValue(forKey: "workingDirectory")
+        let data = try JSONSerialization.data(withJSONObject: windows)
+        XCTAssertNotNil(SessionCodec.decode(data))
+        XCTAssertNil(SessionCodec.decode(Data("not a session".utf8)))
+    }
+
+    func testRunStateRejectsOldCompletions() {
+        let first = RunState().requesting()
+        let second = first.requesting()
+        XCTAssertNil(second.finishing(first.generation))
+        XCTAssertTrue(second.waiting)
+        XCTAssertEqual(second.finishing(second.generation)?.waiting, false)
+        XCTAssertNil(second.stopping().finishing(second.generation))
+    }
+
+    func testWorkingDirectoryResolution() {
+        XCTAssertEqual(WorkingDirectory.resolve(nil, home: "/Users/example"), "/Users/example")
+        XCTAssertEqual(WorkingDirectory.resolve("", home: "/Users/example"), "/Users/example")
+        XCTAssertEqual(WorkingDirectory.resolve("projects/../work", home: "/Users/example"), "/Users/example/work")
+        XCTAssertEqual(WorkingDirectory.resolve("/tmp/one/../two", home: "/Users/example"), "/tmp/two")
+    }
+
+    func testRunWaitsForEnvironment() async throws {
+        var state = SavedWindow()
+        state.command = "/bin/cat"
+        state.input = "hello"
+        let model = WindowModel(state: state, environment: nil)
+        model.runNow()
+        XCTAssertTrue(model.waiting)
+        XCTAssertEqual(model.state.stdout, "")
+        model.setEnvironment(ProcessInfo.processInfo.environment)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(model.state.stdout, "hello")
+        XCTAssertFalse(model.waiting)
+        model.stop()
+    }
+
+    func testQueuedRunsKeepTheirOriginalCommands() async throws {
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: marker) }
+        var state = SavedWindow()
+        state.command = "/bin/sh -c \"printf first > '\(marker.path)'\""
+        let model = WindowModel(state: state, environment: nil)
+        model.runNow()
+        model.state.command = "/usr/bin/printf latest"
+        model.runNow()
+        model.setEnvironment(ProcessInfo.processInfo.environment)
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(model.state.stdout, "latest")
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "first")
+        model.stop()
     }
 
     func testRestorationDoesNotRunAndCommandEditsDoNotRun() async throws {

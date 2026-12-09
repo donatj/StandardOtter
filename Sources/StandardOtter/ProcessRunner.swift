@@ -34,7 +34,7 @@ final class ProcessRunner {
         lock.unlock()
     }
 
-    func run(command: String, input: String, completion: @escaping (RunResult) -> Void) {
+    func run(command: String, input: String, workingDirectory: String? = nil, completion: @escaping (RunResult) -> Void) {
         let arguments: [String]
         do {
             let parsed = try CommandLineParser.parse(command)
@@ -43,14 +43,14 @@ final class ProcessRunner {
             completion(failure(error.localizedDescription))
             return
         }
-        guard let executable = resolve(arguments[0]) else {
+        guard let executable = resolve(arguments[0], workingDirectory: workingDirectory) else {
             completion(failure("Command not found: \(arguments[0])"))
             return
         }
-        run(executable: executable, arguments: arguments, input: input, completion: completion)
+        run(executable: executable, arguments: arguments, input: input, workingDirectory: workingDirectory, completion: completion)
     }
 
-    func run(executable: String, arguments: [String], input: String,
+    func run(executable: String, arguments: [String], input: String, workingDirectory: String? = nil,
              completionQueue: DispatchQueue = .main, completion: @escaping (RunResult) -> Void) {
         var inputPipe: [Int32] = [0, 0]
         var outputPipe: [Int32] = [0, 0]
@@ -69,6 +69,14 @@ final class ProcessRunner {
         posix_spawn_file_actions_init(&actions)
         posix_spawnattr_init(&attributes)
         defer { posix_spawn_file_actions_destroy(&actions); posix_spawnattr_destroy(&attributes) }
+        if let workingDirectory {
+            let error = posix_spawn_file_actions_addchdir(&actions, workingDirectory)
+            if error != 0 {
+                for fd in inputPipe + outputPipe + errorPipe { close(fd) }
+                completionQueue.async { completion(self.failure("Could not set working directory: \(String(cString: strerror(error)))")) }
+                return
+            }
+        }
         posix_spawn_file_actions_adddup2(&actions, inputPipe[0], STDIN_FILENO)
         posix_spawn_file_actions_adddup2(&actions, outputPipe[1], STDOUT_FILENO)
         posix_spawn_file_actions_adddup2(&actions, errorPipe[1], STDERR_FILENO)
@@ -81,7 +89,9 @@ final class ProcessRunner {
         posix_spawnattr_setpgroup(&attributes, 0)
         var pid: pid_t = 0
         let argv = arguments.map { strdup($0) } + [nil]
-        let env = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        var runEnvironment = environment
+        if let workingDirectory { runEnvironment["PWD"] = workingDirectory }
+        let env = runEnvironment.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { for value in argv + env { free(value) } }
         let error = posix_spawn(&pid, executable, &actions, &attributes, argv, env)
         close(inputPipe[0]); close(outputPipe[1]); close(errorPipe[1])
@@ -199,14 +209,21 @@ final class ProcessRunner {
         RunResult(stdout: "", stderr: message, status: "Runtime Error", failed: true)
     }
 
-    private func resolve(_ command: String) -> String? {
+    private func resolve(_ command: String, workingDirectory: String?) -> String? {
         func isExecutableFile(_ path: String) -> Bool {
             var info = stat()
             return stat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG && access(path, X_OK) == 0
         }
-        if command.contains("/") { return isExecutableFile(command) ? command : nil }
+        func absolute(_ path: String) -> String {
+            guard let workingDirectory, !path.hasPrefix("/") else { return path }
+            return (workingDirectory as NSString).appendingPathComponent(path)
+        }
+        if command.contains("/") {
+            let path = absolute(command)
+            return isExecutableFile(path) ? path : nil
+        }
         for directory in (environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":", omittingEmptySubsequences: false) {
-            let path = "\(directory.isEmpty ? "." : String(directory))/\(command)"
+            let path = absolute("\(directory.isEmpty ? "." : String(directory))/\(command)")
             if isExecutableFile(path) { return path }
         }
         return nil

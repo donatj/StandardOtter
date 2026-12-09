@@ -3,6 +3,33 @@ import Darwin
 @testable import StandardOtter
 
 final class ProcessRunnerTests: XCTestCase {
+    func testCommandUsesWorkingDirectoryAndRelativeExecutable() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let executable = root.appendingPathComponent("example")
+        try "#!/bin/sh\n/bin/pwd\n".write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        for command in ["./example", "example"] {
+            let done = expectation(description: command)
+            let runner = ProcessRunner(environment: ["PATH": ".:/usr/bin:/bin"])
+            runner.run(command: command, input: "", workingDirectory: root.path) { result in
+                let path = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                XCTAssertEqual(URL(fileURLWithPath: path).lastPathComponent, root.lastPathComponent)
+                XCTAssertEqual(result.status, "OK")
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 3)
+        }
+        let pwd = expectation(description: "working directory in environment")
+        let runner = ProcessRunner(environment: ["PATH": "/usr/bin:/bin", "PWD": "/incorrect"])
+        runner.run(command: "/bin/sh -c 'printf %s \"$PWD\"'", input: "", workingDirectory: root.path) { result in
+            XCTAssertEqual(result.stdout, root.path)
+            pwd.fulfill()
+        }
+        wait(for: [pwd], timeout: 3)
+    }
+
     func testPathSkipsDirectoriesNamedLikeCommands() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

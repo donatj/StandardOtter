@@ -31,6 +31,12 @@ struct ContentView: View {
                 TextField("Command (defaults to cat)", text: Binding(get: { model.state.command }, set: { model.state.command = $0; model.changed?() }))
                     .textFieldStyle(.plain)
                     .font(.system(size: 12, design: .monospaced))
+                if model.environmentWarning {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                        .help("Could not load the login shell environment. Using the inherited environment.")
+                        .accessibilityLabel("Could not load the login shell environment")
+                }
                 if !model.state.status.isEmpty {
                     Text(model.state.status).font(.caption).foregroundStyle(model.state.failed ? .red : .secondary)
                 }
@@ -50,14 +56,34 @@ struct ContentView: View {
             .padding(.horizontal, 8).padding(.vertical, 6)
             .background(Color(nsColor: .controlBackgroundColor))
             if model.state.optionsVisible {
-                HStack {
-                    Text("When a new run starts:").font(.callout)
-                    Picker("When a new run starts", selection: Binding(get: { model.state.stopPrevious }, set: { model.state.stopPrevious = $0; model.changed?() })) {
-                        Text("Let previous runs finish").tag(false)
-                        Text("Stop previous runs").tag(true)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("When a new run starts:").font(.callout)
+                        Picker("When a new run starts", selection: Binding(get: { model.state.stopPrevious }, set: { model.state.stopPrevious = $0; model.changed?() })) {
+                            Text("Let previous runs finish").tag(false)
+                            Text("Stop previous runs").tag(true)
+                        }
+                        .labelsHidden().fixedSize()
+                        Spacer()
                     }
-                    .labelsHidden().fixedSize()
-                    Spacer()
+                    HStack {
+                        Text("Working directory:").font(.callout)
+                        TextField("Home directory", text: Binding(get: { model.state.workingDirectory ?? "" }, set: {
+                            model.state.workingDirectory = $0.isEmpty ? nil : $0
+                            model.changed?()
+                        }))
+                        .font(.system(size: 12, design: .monospaced))
+                        Button("Choose…") {
+                            let panel = NSOpenPanel()
+                            panel.canChooseFiles = false
+                            panel.canChooseDirectories = true
+                            panel.canCreateDirectories = false
+                            if panel.runModal() == .OK, let directory = panel.url {
+                                model.state.workingDirectory = directory.path
+                                model.changed?()
+                            }
+                        }
+                    }
                 }
                 .padding(10)
                 .background(Color(nsColor: .windowBackgroundColor))
