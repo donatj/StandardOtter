@@ -42,7 +42,7 @@ final class WindowModelTests: XCTestCase {
         let first = initial.requesting()
         let second = first.requesting()
         let result = RunResult(stdout: "old", stderr: "", status: "OK", failed: false)
-        XCTAssertNil(second.starting(first.generation, directory: "/tmp"))
+        XCTAssertNil(second.starting(first.generation))
         XCTAssertNil(second.finishing(first.generation, result: result))
         XCTAssertTrue(second.waiting)
         XCTAssertEqual(second.finishing(second.generation, result: result)?.waiting, false)
@@ -53,12 +53,12 @@ final class WindowModelTests: XCTestCase {
         var saved = SavedWindow()
         saved.command = "first"
         let initial = WindowState(saved: saved, environmentReady: false).requesting()
-        let queued = try XCTUnwrap(initial.starting(initial.generation, directory: "/tmp")).0
+        let queued = try XCTUnwrap(initial.starting(initial.generation)).0
         var edited = queued.saved
         edited.command = "second"
         let changed = queued.replacingSaved(edited)
         let requested = changed.requesting()
-        let queuedAgain = try XCTUnwrap(requested.starting(requested.generation, directory: "/tmp")).0
+        let queuedAgain = try XCTUnwrap(requested.starting(requested.generation)).0
         let (ready, requests) = try XCTUnwrap(queuedAgain.settingEnvironment(usedFallback: false))
         XCTAssertEqual(requests.map(\.command), ["first", "second"])
         XCTAssertTrue(ready.pendingRuns.isEmpty)

@@ -11,58 +11,114 @@ struct RunResult {
 /// Owns every process group started by one window.
 final class ProcessRunner {
     private let lock = NSLock()
-    private struct Run { var pid: pid_t; var stopped = false }
+    private struct Run {
+        var pid: pid_t?
+        var stopped = false
+        let deliver: (RunResult) -> Void
+    }
     private var runs: [UUID: Run] = [:]
     private let environment: [String: String]
     private let timeout: TimeInterval
     private let outputLimit: Int
+    private let executableResolver: ((String, String?) -> String?)?
 
-    init(environment: [String: String], timeout: TimeInterval = 5, outputLimit: Int = 8 * 1024 * 1024) {
+    init(environment: [String: String], timeout: TimeInterval = 5, outputLimit: Int = 8 * 1024 * 1024,
+         executableResolver: ((String, String?) -> String?)? = nil) {
         self.environment = environment
         self.timeout = timeout
         self.outputLimit = outputLimit
+        self.executableResolver = executableResolver
     }
 
     func stopAll() {
+        var pending: [Run] = []
         lock.lock()
         for id in Array(runs.keys) {
-            guard let pid = runs[id]?.pid else { continue }
-            runs[id]?.stopped = true
-            _ = killpg(pid, SIGKILL)
-            _ = kill(pid, SIGKILL)
+            guard let run = runs[id] else { continue }
+            if let pid = run.pid {
+                runs[id]?.stopped = true
+                _ = killpg(pid, SIGKILL)
+                _ = kill(pid, SIGKILL)
+            } else if let run = runs.removeValue(forKey: id) {
+                pending.append(run)
+            }
         }
         lock.unlock()
+        for run in pending { run.deliver(failure("standard otter runtime error: Stopped")) }
     }
 
-    func run(command: String, input: String, workingDirectory: String? = nil, completion: @escaping (RunResult) -> Void) {
-        let arguments: [String]
-        do {
-            let parsed = try CommandLineParser.parse(command)
-            arguments = parsed.isEmpty ? ["cat"] : parsed
-        } catch {
-            completion(failure(error.localizedDescription))
-            return
+    func run(command: String, input: String, workingDirectory: String? = nil, homeDirectory: String? = nil,
+             completion: @escaping (RunResult) -> Void) {
+        let (id, deadline) = register(completionQueue: .main, completion: completion)
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            guard isStarting(id) else { return }
+            let arguments: [String]
+            do {
+                let parsed = try CommandLineParser.parse(command)
+                arguments = parsed.isEmpty ? ["cat"] : parsed
+            } catch {
+                finishStarting(id, result: failure(error.localizedDescription))
+                return
+            }
+            guard isStarting(id) else { return }
+            let directory = homeDirectory.map { WorkingDirectory.resolve(workingDirectory, home: $0) } ?? workingDirectory
+            guard isStarting(id) else { return }
+            guard let executable = resolve(arguments[0], workingDirectory: directory) else {
+                finishStarting(id, result: failure("Command not found: \(arguments[0])"))
+                return
+            }
+            spawn(id: id, deadline: deadline, executable: executable, arguments: arguments,
+                  input: input, workingDirectory: directory)
         }
-        guard let executable = resolve(arguments[0], workingDirectory: workingDirectory) else {
-            completion(failure("Command not found: \(arguments[0])"))
-            return
-        }
-        run(executable: executable, arguments: arguments, input: input, workingDirectory: workingDirectory, completion: completion)
     }
 
     func run(executable: String, arguments: [String], input: String, workingDirectory: String? = nil,
              completionQueue: DispatchQueue = .main, completion: @escaping (RunResult) -> Void) {
+        let (id, deadline) = register(completionQueue: completionQueue, completion: completion)
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            spawn(id: id, deadline: deadline, executable: executable, arguments: arguments,
+                  input: input, workingDirectory: workingDirectory)
+        }
+    }
+
+    private func register(completionQueue: DispatchQueue, completion: @escaping (RunResult) -> Void) -> (UUID, TimeInterval) {
+        let id = UUID()
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        let run = Run(pid: nil, deliver: { result in completionQueue.async { completion(result) } })
+        lock.lock(); runs[id] = run; lock.unlock()
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout) { [weak self] in
+            guard let self else { return }
+            self.finishStarting(id, result: self.failure("standard otter runtime error: Timeout"))
+        }
+        return (id, deadline)
+    }
+
+    private func isStarting(_ id: UUID) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return runs[id] != nil && runs[id]?.pid == nil
+    }
+
+    private func finishStarting(_ id: UUID, result: RunResult) {
+        lock.lock()
+        let run = runs[id]?.pid == nil ? runs.removeValue(forKey: id) : nil
+        lock.unlock()
+        run?.deliver(result)
+    }
+
+    private func spawn(id: UUID, deadline: TimeInterval, executable: String, arguments: [String],
+                       input: String, workingDirectory: String?) {
+        guard isStarting(id) else { return }
         var inputPipe: [Int32] = [0, 0]
         var outputPipe: [Int32] = [0, 0]
         var errorPipe: [Int32] = [0, 0]
-        guard pipe(&inputPipe) == 0 else { completionQueue.async { completion(self.failure("Could not create input pipe.")) }; return }
+        guard pipe(&inputPipe) == 0 else { finishStarting(id, result: failure("Could not create input pipe.")); return }
         guard pipe(&outputPipe) == 0 else {
             close(inputPipe[0]); close(inputPipe[1])
-            completionQueue.async { completion(self.failure("Could not create output pipe.")) }; return
+            finishStarting(id, result: failure("Could not create output pipe.")); return
         }
         guard pipe(&errorPipe) == 0 else {
             for fd in inputPipe + outputPipe { close(fd) }
-            completionQueue.async { completion(self.failure("Could not create error pipe.")) }; return
+            finishStarting(id, result: failure("Could not create error pipe.")); return
         }
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
@@ -73,7 +129,7 @@ final class ProcessRunner {
             let error = posix_spawn_file_actions_addchdir(&actions, workingDirectory)
             if error != 0 {
                 for fd in inputPipe + outputPipe + errorPipe { close(fd) }
-                completionQueue.async { completion(self.failure("Could not set working directory: \(String(cString: strerror(error)))")) }
+                finishStarting(id, result: failure("Could not set working directory: \(String(cString: strerror(error)))"))
                 return
             }
         }
@@ -93,21 +149,32 @@ final class ProcessRunner {
         if let workingDirectory { runEnvironment["PWD"] = workingDirectory }
         let env = runEnvironment.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { for value in argv + env { free(value) } }
+        guard isStarting(id) else {
+            for fd in inputPipe + outputPipe + errorPipe { close(fd) }
+            return
+        }
         let error = posix_spawn(&pid, executable, &actions, &attributes, argv, env)
         close(inputPipe[0]); close(outputPipe[1]); close(errorPipe[1])
         guard error == 0 else {
             close(inputPipe[1]); close(outputPipe[0]); close(errorPipe[0])
-            completionQueue.async { completion(self.failure("Could not start command: \(String(cString: strerror(error)))")) }
+            finishStarting(id, result: failure("Could not start command: \(String(cString: strerror(error)))"))
             return
         }
-        let id = UUID()
-        let deadline = ProcessInfo.processInfo.systemUptime + timeout
-        lock.lock(); runs[id] = Run(pid: pid); lock.unlock()
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
-            let result = collect(pid: pid, id: id, input: Data(input.utf8), deadline: deadline,
-                                 inputFD: inputPipe[1], outputFD: outputPipe[0], errorFD: errorPipe[0])
-            completionQueue.async { completion(result) }
+        lock.lock()
+        let run = runs[id]
+        if run != nil { runs[id]?.pid = pid }
+        lock.unlock()
+        guard let run else {
+            _ = killpg(pid, SIGKILL)
+            _ = kill(pid, SIGKILL)
+            close(inputPipe[1]); close(outputPipe[0]); close(errorPipe[0])
+            var status: Int32 = 0
+            while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
+            return
         }
+        let result = collect(pid: pid, id: id, input: Data(input.utf8), deadline: deadline,
+                             inputFD: inputPipe[1], outputFD: outputPipe[0], errorFD: errorPipe[0])
+        run.deliver(result)
     }
 
     private func collect(pid: pid_t, id: UUID, input: Data, deadline: TimeInterval,
@@ -210,6 +277,7 @@ final class ProcessRunner {
     }
 
     private func resolve(_ command: String, workingDirectory: String?) -> String? {
+        if let executableResolver { return executableResolver(command, workingDirectory) }
         func isExecutableFile(_ path: String) -> Bool {
             var info = stat()
             return stat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG && access(path, X_OK) == 0

@@ -3,6 +3,63 @@ import Darwin
 @testable import StandardOtter
 
 final class ProcessRunnerTests: XCTestCase {
+    func testStoppingDuringLookupCompletesWithoutStartingCommand() {
+        let entered = expectation(description: "lookup entered")
+        let done = expectation(description: "stopped while starting")
+        let release = DispatchSemaphore(value: 0)
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { release.signal(); try? FileManager.default.removeItem(at: marker) }
+        let runner = ProcessRunner(environment: ProcessInfo.processInfo.environment, executableResolver: { command, _ in
+            if command != "blocked" { return "/usr/bin/printf" }
+            entered.fulfill()
+            _ = release.wait(timeout: .now() + 3)
+            return "/bin/sh"
+        })
+        runner.run(command: "blocked -c \"/usr/bin/touch '\(marker.path)'\"", input: "") { result in
+            XCTAssertTrue(result.failed)
+            XCTAssertTrue(result.stderr.contains("Stopped"))
+            done.fulfill()
+        }
+        wait(for: [entered], timeout: 2)
+        runner.stopAll()
+        wait(for: [done], timeout: 1)
+        let next = expectation(description: "next command is not blocked")
+        runner.run(command: "next fresh", input: "") { result in
+            XCTAssertEqual(result.stdout, "fresh")
+            next.fulfill()
+        }
+        wait(for: [next], timeout: 1)
+        release.signal()
+        let checked = expectation(description: "lookup returned")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { checked.fulfill() }
+        wait(for: [checked], timeout: 2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    func testTimeoutDuringLookupCompletesWithoutStartingCommand() {
+        let entered = expectation(description: "lookup entered")
+        let done = expectation(description: "lookup timed out")
+        let release = DispatchSemaphore(value: 0)
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { release.signal(); try? FileManager.default.removeItem(at: marker) }
+        let runner = ProcessRunner(environment: ProcessInfo.processInfo.environment, timeout: 0.3, executableResolver: { _, _ in
+            entered.fulfill()
+            _ = release.wait(timeout: .now() + 3)
+            return "/bin/sh"
+        })
+        runner.run(command: "blocked -c \"/usr/bin/touch '\(marker.path)'\"", input: "") { result in
+            XCTAssertTrue(result.failed)
+            XCTAssertTrue(result.stderr.contains("Timeout"))
+            done.fulfill()
+        }
+        wait(for: [entered, done], timeout: 2)
+        release.signal()
+        let checked = expectation(description: "lookup returned")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { checked.fulfill() }
+        wait(for: [checked], timeout: 2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+    }
+
     func testCommandUsesWorkingDirectoryAndRelativeExecutable() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -28,6 +85,24 @@ final class ProcessRunnerTests: XCTestCase {
             pwd.fulfill()
         }
         wait(for: [pwd], timeout: 3)
+    }
+
+    func testHomeRelativeWorkingDirectory() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let child = root.appendingPathComponent("child")
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+        for path in ["child", "~/child"] {
+            let done = expectation(description: path)
+            let runner = ProcessRunner(environment: ProcessInfo.processInfo.environment)
+            runner.run(command: "/bin/pwd", input: "", workingDirectory: path, homeDirectory: root.path) { result in
+                let output = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                XCTAssertEqual(URL(fileURLWithPath: output).lastPathComponent, "child")
+                XCTAssertEqual(result.status, "OK")
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 3)
+        }
     }
 
     func testPathSkipsDirectoriesNamedLikeCommands() throws {

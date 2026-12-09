@@ -40,7 +40,7 @@ struct RunRequest {
     let id: Int
     let command: String
     let input: String
-    let directory: String
+    let directory: String?
     let stopPrevious: Bool
 }
 
@@ -71,10 +71,10 @@ struct WindowState {
         return next
     }
 
-    func starting(_ id: Int, directory: String) -> (WindowState, RunRequest?)? {
+    func starting(_ id: Int) -> (WindowState, RunRequest?)? {
         guard id == generation else { return nil }
         let request = RunRequest(id: id, command: saved.command, input: saved.input,
-                                 directory: directory,
+                                 directory: saved.workingDirectory,
                                  stopPrevious: saved.stopPrevious)
         guard !environmentReady else { return (self, request) }
         var next = self
@@ -149,9 +149,7 @@ final class WindowModel: ObservableObject {
     }
 
     private func startRun(runID: Int) {
-        guard runID == snapshot.generation else { return }
-        let directory = WorkingDirectory.resolve(state.workingDirectory, home: NSHomeDirectory())
-        guard let (next, request) = snapshot.starting(runID, directory: directory) else { return }
+        guard let (next, request) = snapshot.starting(runID) else { return }
         snapshot = next
         if let request { execute(request) }
     }
@@ -159,7 +157,8 @@ final class WindowModel: ObservableObject {
     private func execute(_ request: RunRequest) {
         guard let runner else { return }
         if request.stopPrevious { runner.stopAll() }
-        runner.run(command: request.command, input: request.input, workingDirectory: request.directory) { [weak self] result in
+        runner.run(command: request.command, input: request.input, workingDirectory: request.directory,
+                   homeDirectory: NSHomeDirectory()) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self, let next = self.snapshot.finishing(request.id, result: result) else { return }
                 self.snapshot = next
