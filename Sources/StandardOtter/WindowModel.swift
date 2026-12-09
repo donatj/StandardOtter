@@ -76,7 +76,7 @@ struct WindowState {
         let request = RunRequest(id: id, command: saved.command, input: saved.input,
                                  directory: saved.workingDirectory,
                                  stopPrevious: saved.stopPrevious)
-        guard !environmentReady else { return (self, request) }
+        if environmentReady { return (self, request) }
         var next = self
         next.pendingRuns.append(request)
         return (next, nil)

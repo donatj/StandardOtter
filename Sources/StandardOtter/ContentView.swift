@@ -144,12 +144,11 @@ struct MultilineTabHandler: NSViewRepresentable {
             }
             _ = NSApp.sendAction(#selector(CodeEditorActions.shiftRight(_:)), to: editor, from: nil)
             // The editor adjusts selections as if each tab were two characters wide.
-            if (editor.string as NSString).length - text.length == insertions.count {
-                editor.selectedRanges = ranges.map { range in
-                    let start = range.location + insertions.filter { $0 <= range.location }.count
-                    let end = NSMaxRange(range) + insertions.filter { $0 < NSMaxRange(range) }.count
-                    return NSValue(range: NSRange(location: start, length: max(0, end - start)))
-                }
+            guard (editor.string as NSString).length - text.length == insertions.count else { return nil }
+            editor.selectedRanges = ranges.map { range in
+                let start = range.location + insertions.filter { $0 <= range.location }.count
+                let end = NSMaxRange(range) + insertions.filter { $0 < NSMaxRange(range) }.count
+                return NSValue(range: NSRange(location: start, length: max(0, end - start)))
             }
             return nil
         }

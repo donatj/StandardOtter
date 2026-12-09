@@ -35,13 +35,14 @@ final class ProcessRunner {
         lock.lock()
         for id in Array(runs.keys) {
             guard let run = runs[id] else { continue }
-            if let pid = run.pid {
-                runs[id]?.stopped = true
-                _ = killpg(pid, SIGKILL)
-                _ = kill(pid, SIGKILL)
-            } else if let run = runs.removeValue(forKey: id) {
+            guard let pid = run.pid else {
+                runs.removeValue(forKey: id)
                 pending.append(run)
+                continue
             }
+            runs[id]?.stopped = true
+            _ = killpg(pid, SIGKILL)
+            _ = kill(pid, SIGKILL)
         }
         lock.unlock()
         for run in pending { run.deliver(failure("standard otter runtime error: Stopped")) }
@@ -212,8 +213,8 @@ final class ProcessRunner {
             if !exited {
                 var info = siginfo_t()
                 let result = waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT)
+                if result == -1 && errno != EINTR { failureMessage = "Could not wait for command."; break }
                 if result == 0 && info.si_pid == pid { exited = true }
-                else if result == -1 && errno != EINTR { failureMessage = "Could not wait for command."; break }
             }
             if exited && descriptors[0].fd < 0 && descriptors[1].fd < 0 { break }
             let pollTimeout = Int32(max(1, min(100, Int(remaining * 1000))))
@@ -225,20 +226,22 @@ final class ProcessRunner {
             }
             for index in 0..<2 where descriptors[index].fd >= 0 && descriptors[index].revents != 0 {
                 let count = Darwin.read(descriptors[index].fd, &buffer, buffer.count)
-                if count > 0 {
-                    let available = outputLimit - (index == 0 ? output.count : errors.count)
-                    let kept = min(count, max(0, available))
-                    if index == 0 { output.append(contentsOf: buffer.prefix(kept)) }
-                    else { errors.append(contentsOf: buffer.prefix(kept)) }
-                    if kept < count {
-                        let limit = outputLimit.isMultiple(of: 1024 * 1024)
-                            ? "\(outputLimit / 1024 / 1024) MiB" : "\(outputLimit) bytes"
-                        let stream = index == 0 ? "Standard output" : "Standard error"
-                        failureMessage = "\(stream) exceeded the \(limit) limit."
-                        break
+                guard count > 0 else {
+                    if count == 0 || (errno != EAGAIN && errno != EINTR) {
+                        close(descriptors[index].fd); descriptors[index].fd = -1
                     }
-                } else if count == 0 || (errno != EAGAIN && errno != EINTR) {
-                    close(descriptors[index].fd); descriptors[index].fd = -1
+                    continue
+                }
+                let available = outputLimit - (index == 0 ? output.count : errors.count)
+                let kept = min(count, max(0, available))
+                if index == 0 { output.append(contentsOf: buffer.prefix(kept)) }
+                else { errors.append(contentsOf: buffer.prefix(kept)) }
+                if kept < count {
+                    let limit = outputLimit.isMultiple(of: 1024 * 1024)
+                        ? "\(outputLimit / 1024 / 1024) MiB" : "\(outputLimit) bytes"
+                    let stream = index == 0 ? "Standard output" : "Standard error"
+                    failureMessage = "\(stream) exceeded the \(limit) limit."
+                    break
                 }
             }
             if failureMessage != nil { break }

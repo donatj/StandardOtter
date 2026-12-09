@@ -28,21 +28,30 @@ enum CommandLineParser {
                 current.append(character)
                 escaped = false
                 started = true
-            } else if character == "\\" && quote != "'" {
+                continue
+            }
+            if character == "\\" && quote != "'" {
                 escaped = true
                 started = true
-            } else if let activeQuote = quote {
-                if character == activeQuote { quote = nil } else { current.append(character) }
+                continue
+            }
+            if let activeQuote = quote {
                 started = true
-            } else if character == "'" || character == "\"" {
+                if character == activeQuote { quote = nil; continue }
+                current.append(character)
+                continue
+            }
+            if character == "'" || character == "\"" {
                 quote = character
                 started = true
-            } else if character.isWhitespace {
-                if started { arguments.append(current); current = ""; started = false }
-            } else {
-                current.append(character)
-                started = true
+                continue
             }
+            if character.isWhitespace {
+                if started { arguments.append(current); current = ""; started = false }
+                continue
+            }
+            current.append(character)
+            started = true
         }
         if escaped { throw CommandLineError.unfinishedEscape }
         if quote != nil { throw CommandLineError.unfinishedQuote }

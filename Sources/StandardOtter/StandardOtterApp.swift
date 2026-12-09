@@ -47,8 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let saved = (try? Data(contentsOf: url)).flatMap(SessionCodec.decode) ?? []
             DispatchQueue.main.async {
                 guard let self, self.state.isRestoring else { return }
-                if saved.isEmpty { self.createWindow(SavedWindow()) }
-                else { for window in saved { self.createWindow(window) } }
+                let restored = saved.isEmpty ? [SavedWindow()] : saved
+                for window in restored { self.createWindow(window) }
                 guard let (next, pending) = self.state.finishingRestoration() else { return }
                 self.state = next
                 for _ in 0..<pending { self.createWindow(SavedWindow()) }
@@ -128,11 +128,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
               let id = windows.first(where: { $0.value.0 === window })?.key,
               let (_, model) = windows[id] else { return }
         model.stop()
-        if !state.isQuitting {
-            windows.removeValue(forKey: id)
-            state = state.removingWindow(id)
-            scheduleSave()
-        }
+        guard !state.isQuitting else { return }
+        windows.removeValue(forKey: id)
+        state = state.removingWindow(id)
+        scheduleSave()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {

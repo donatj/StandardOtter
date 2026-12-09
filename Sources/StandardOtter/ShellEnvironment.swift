@@ -10,7 +10,8 @@ enum ShellEnvironmentOutput {
         for entry in String(decoding: data[start...], as: UTF8.self).split(separator: "\0") {
             guard let separator = entry.firstIndex(of: "=") else { continue }
             let key = String(entry[..<separator])
-            if !key.isEmpty && key != "_" { environment[key] = String(entry[entry.index(after: separator)...]) }
+            guard !key.isEmpty && key != "_" else { continue }
+            environment[key] = String(entry[entry.index(after: separator)...])
         }
         return environment
     }

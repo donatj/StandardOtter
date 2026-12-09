@@ -12,6 +12,10 @@ final class CommandLineTests: XCTestCase {
         XCTAssertEqual(try CommandLineParser.parse(#"grep "\." "say \"hi\"" "a\\b""#),
                        ["grep", #"\."#, #"say "hi""#, #"a\b"#])
     }
+    func testAdjacentQuotedPartsAndEscapes() throws {
+        let command = #"pre" quoted"' tail' a\|b 'a\b' """#
+        XCTAssertEqual(try CommandLineParser.parse(command), ["pre quoted tail", "a|b", #"a\b"#, ""])
+    }
     func testUnfinishedInputIsAnError() {
         XCTAssertThrowsError(try CommandLineParser.parse("grep 'unfinished"))
         XCTAssertThrowsError(try CommandLineParser.parse("grep trailing\\"))
