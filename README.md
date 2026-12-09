@@ -18,8 +18,8 @@ make run
 
 Enter a command and its arguments at the bottom of the window. A blank command uses `cat`. Quoted arguments and backslash escapes are supported. The command is launched directly. Pipes, redirects, shell expansion, aliases, and shell functions are not interpreted.
 
-The command runs 700 milliseconds after an input edit. Editing the command alone does not start a run. Use the Run button to run the current command immediately. Each run has a five-second timeout. Open run options to choose whether a new run stops earlier runs. By default earlier runs finish silently. Only the newest run updates the output.
+The command runs 700 milliseconds after an input edit. Editing the command alone does not start a run. Use the Run button to run the current command immediately. Each run has a five-second timeout. A run stops if standard output or standard error exceeds 8 MiB. Open run options to choose whether a new run stops earlier runs. By default earlier runs finish silently. Only the newest run updates the output.
 
-Open windows, input, command, output, window positions, and run options are restored on launch. Restoring a window does not run its command. Closing a window or quitting the app stops its running commands. Commands run with the user's permissions. Cleanup is best effort, especially after a crash or force quit.
+Open windows, input, command, output, window positions, and run options are restored on launch. Restoring a window does not run its command. Closing a window or quitting the app stops its running commands. Once a command and its output finish, any remaining processes in its group are stopped. Commands run with the user's permissions. Cleanup is best effort, especially after a crash or force quit.
 
 The editor uses [CodeEditorView](https://github.com/mchakravarty/CodeEditorView).

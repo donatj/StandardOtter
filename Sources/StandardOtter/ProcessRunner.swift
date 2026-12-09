@@ -11,15 +11,25 @@ struct RunResult {
 /// Owns every process group started by one window.
 final class ProcessRunner {
     private let lock = NSLock()
-    private struct Run { var pid: pid_t; var timedOut = false }
+    private struct Run { var pid: pid_t; var stopped = false }
     private var runs: [UUID: Run] = [:]
     private let environment: [String: String]
+    private let timeout: TimeInterval
+    private let outputLimit: Int
 
-    init(environment: [String: String]) { self.environment = environment }
+    init(environment: [String: String], timeout: TimeInterval = 5, outputLimit: Int = 8 * 1024 * 1024) {
+        self.environment = environment
+        self.timeout = timeout
+        self.outputLimit = outputLimit
+    }
 
     func stopAll() {
         lock.lock()
-        for run in runs.values { _ = killpg(run.pid, SIGKILL) }
+        for id in Array(runs.keys) {
+            guard let pid = runs[id]?.pid else { continue }
+            runs[id]?.stopped = true
+            _ = killpg(pid, SIGKILL)
+        }
         lock.unlock()
     }
 
@@ -29,23 +39,29 @@ final class ProcessRunner {
             let parsed = try CommandLineParser.parse(command)
             arguments = parsed.isEmpty ? ["cat"] : parsed
         } catch {
-            completion(RunResult(stdout: "", stderr: error.localizedDescription, status: "Runtime Error", failed: true))
+            completion(failure(error.localizedDescription))
             return
         }
         guard let executable = resolve(arguments[0]) else {
-            completion(RunResult(stdout: "", stderr: "Command not found: \(arguments[0])", status: "Runtime Error", failed: true))
+            completion(failure("Command not found: \(arguments[0])"))
             return
         }
+        run(executable: executable, arguments: arguments, input: input, completion: completion)
+    }
+
+    func run(executable: String, arguments: [String], input: String,
+             completionQueue: DispatchQueue = .main, completion: @escaping (RunResult) -> Void) {
         var inputPipe: [Int32] = [0, 0]
         var outputPipe: [Int32] = [0, 0]
         var errorPipe: [Int32] = [0, 0]
-        guard pipe(&inputPipe) == 0 else { completion(failure("Could not create input pipe.")); return }
+        guard pipe(&inputPipe) == 0 else { completionQueue.async { completion(self.failure("Could not create input pipe.")) }; return }
         guard pipe(&outputPipe) == 0 else {
-            close(inputPipe[0]); close(inputPipe[1]); completion(failure("Could not create output pipe.")); return
+            close(inputPipe[0]); close(inputPipe[1])
+            completionQueue.async { completion(self.failure("Could not create output pipe.")) }; return
         }
         guard pipe(&errorPipe) == 0 else {
             for fd in inputPipe + outputPipe { close(fd) }
-            completion(failure("Could not create error pipe.")); return
+            completionQueue.async { completion(self.failure("Could not create error pipe.")) }; return
         }
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
@@ -60,7 +76,7 @@ final class ProcessRunner {
         sigemptyset(&defaultSignals)
         sigaddset(&defaultSignals, SIGPIPE)
         posix_spawnattr_setsigdefault(&attributes, &defaultSignals)
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF))
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_CLOEXEC_DEFAULT))
         posix_spawnattr_setpgroup(&attributes, 0)
         var pid: pid_t = 0
         let argv = arguments.map { strdup($0) } + [nil]
@@ -70,57 +86,111 @@ final class ProcessRunner {
         close(inputPipe[0]); close(outputPipe[1]); close(errorPipe[1])
         guard error == 0 else {
             close(inputPipe[1]); close(outputPipe[0]); close(errorPipe[0])
-            completion(failure("Could not start command: \(String(cString: strerror(error)))")); return
+            completionQueue.async { completion(self.failure("Could not start command: \(String(cString: strerror(error)))")) }
+            return
         }
         let id = UUID()
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
         lock.lock(); runs[id] = Run(pid: pid); lock.unlock()
-        let output = FileHandle(fileDescriptor: outputPipe[0], closeOnDealloc: true)
-        let errors = FileHandle(fileDescriptor: errorPipe[0], closeOnDealloc: true)
-        let stdin = FileHandle(fileDescriptor: inputPipe[1], closeOnDealloc: true)
-        let reads = DispatchGroup()
-        let resultLock = NSLock()
-        var outData = Data()
-        var errData = Data()
-        reads.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            let data = output.readDataToEndOfFile()
-            resultLock.lock(); outData = data; resultLock.unlock(); reads.leave()
-        }
-        reads.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            let data = errors.readDataToEndOfFile()
-            resultLock.lock(); errData = data; resultLock.unlock(); reads.leave()
-        }
-        DispatchQueue.global(qos: .userInitiated).async {
-            // A command may close stdin before reading it. Ignore that write error.
-            try? stdin.write(contentsOf: Data(input.utf8))
-            try? stdin.close()
-        }
-        let timer = DispatchWorkItem { [weak self] in
-            self?.lock.lock()
-            if self?.runs[id] != nil {
-                self?.runs[id]?.timedOut = true
-                _ = killpg(pid, SIGKILL)
-            }
-            self?.lock.unlock()
-        }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: timer)
         DispatchQueue.global(qos: .userInitiated).async { [self] in
-            var status: Int32 = 0
-            while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
-            reads.wait()
-            lock.lock()
-            let finished = runs.removeValue(forKey: id)
-            lock.unlock()
-            timer.cancel()
-            guard let finished else { return }
-            let code = (status & 0x7f) == 0 ? Int((status >> 8) & 0xff) : 128 + Int(status & 0x7f)
-            resultLock.lock(); let out = outData; let err = errData; resultLock.unlock()
-            let result = finished.timedOut
-                ? RunResult(stdout: "", stderr: "standard otter runtime error: Timeout", status: "Runtime Error", failed: true)
-                : RunResult(stdout: String(decoding: out, as: UTF8.self), stderr: String(decoding: err, as: UTF8.self), status: code == 0 ? "OK" : "Exit Code: \(code)", failed: code != 0)
-            DispatchQueue.main.async { completion(result) }
+            let result = collect(pid: pid, id: id, input: Data(input.utf8), deadline: deadline,
+                                 inputFD: inputPipe[1], outputFD: outputPipe[0], errorFD: errorPipe[0])
+            completionQueue.async { completion(result) }
         }
+    }
+
+    private func collect(pid: pid_t, id: UUID, input: Data, deadline: TimeInterval,
+                         inputFD: Int32, outputFD: Int32, errorFD: Int32) -> RunResult {
+        var descriptors = [
+            pollfd(fd: outputFD, events: Int16(POLLIN), revents: 0),
+            pollfd(fd: errorFD, events: Int16(POLLIN), revents: 0),
+            pollfd(fd: inputFD, events: Int16(POLLOUT), revents: 0)
+        ]
+        var pipeSetupFailed = false
+        for descriptor in descriptors {
+            let flags = fcntl(descriptor.fd, F_GETFL)
+            if flags < 0 || fcntl(descriptor.fd, F_SETFL, flags | O_NONBLOCK) < 0 {
+                pipeSetupFailed = true
+            }
+        }
+        if fcntl(inputFD, F_SETNOSIGPIPE, 1) < 0 { pipeSetupFailed = true }
+        defer { for descriptor in descriptors where descriptor.fd >= 0 { close(descriptor.fd) } }
+        if input.isEmpty { close(descriptors[2].fd); descriptors[2].fd = -1 }
+
+        var output = Data()
+        var errors = Data()
+        var offset = 0
+        var exited = false
+        var failureMessage: String? = pipeSetupFailed ? "Could not configure command pipes." : nil
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+
+        while failureMessage == nil {
+            lock.lock()
+            let stopped = runs[id]?.stopped ?? true
+            lock.unlock()
+            if stopped { break }
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            if remaining <= 0 { failureMessage = "Timeout"; break }
+            if !exited {
+                var info = siginfo_t()
+                let result = waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT)
+                if result == 0 && info.si_pid == pid { exited = true }
+                else if result == -1 && errno != EINTR { failureMessage = "Could not wait for command."; break }
+            }
+            if exited && descriptors[0].fd < 0 && descriptors[1].fd < 0 { break }
+            let pollTimeout = Int32(max(1, min(100, Int(remaining * 1000))))
+            let result = poll(&descriptors, nfds_t(descriptors.count), pollTimeout)
+            if result < 0 {
+                if errno == EINTR { continue }
+                failureMessage = "Could not read command output."
+                break
+            }
+            for index in 0..<2 where descriptors[index].fd >= 0 && descriptors[index].revents != 0 {
+                let count = Darwin.read(descriptors[index].fd, &buffer, buffer.count)
+                if count > 0 {
+                    let available = outputLimit - (index == 0 ? output.count : errors.count)
+                    let kept = min(count, max(0, available))
+                    if index == 0 { output.append(contentsOf: buffer.prefix(kept)) }
+                    else { errors.append(contentsOf: buffer.prefix(kept)) }
+                    if kept < count {
+                        let limit = outputLimit.isMultiple(of: 1024 * 1024)
+                            ? "\(outputLimit / 1024 / 1024) MiB" : "\(outputLimit) bytes"
+                        let stream = index == 0 ? "Standard output" : "Standard error"
+                        failureMessage = "\(stream) exceeded the \(limit) limit."
+                        break
+                    }
+                } else if count == 0 || (errno != EAGAIN && errno != EINTR) {
+                    close(descriptors[index].fd); descriptors[index].fd = -1
+                }
+            }
+            if failureMessage != nil { break }
+            if descriptors[2].fd >= 0 && descriptors[2].revents != 0 {
+                let count = input.withUnsafeBytes { bytes in
+                    Darwin.write(descriptors[2].fd, bytes.baseAddress!.advanced(by: offset), min(64 * 1024, input.count - offset))
+                }
+                if count > 0 { offset += count }
+                if offset == input.count || (count < 0 && errno != EAGAIN && errno != EINTR) {
+                    close(descriptors[2].fd); descriptors[2].fd = -1
+                }
+            }
+        }
+
+        // Keep the leader waitable until its group is cleaned up. Its PID cannot be reused yet.
+        lock.lock()
+        runs.removeValue(forKey: id)
+        _ = killpg(pid, SIGKILL)
+        lock.unlock()
+        var status: Int32 = 0
+        while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
+        let stdout = String(decoding: output, as: UTF8.self)
+        let stderr = String(decoding: errors, as: UTF8.self)
+        if let failureMessage {
+            let separator = stderr.isEmpty || stderr.hasSuffix("\n") ? "" : "\n"
+            return RunResult(stdout: stdout, stderr: stderr + separator + "standard otter runtime error: \(failureMessage)",
+                             status: "Runtime Error", failed: true)
+        }
+        let code = (status & 0x7f) == 0 ? Int((status >> 8) & 0xff) : 128 + Int(status & 0x7f)
+        return RunResult(stdout: stdout, stderr: stderr, status: code == 0 ? "OK" : "Exit Code: \(code)", failed: code != 0)
     }
 
     private func failure(_ message: String) -> RunResult {

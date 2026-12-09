@@ -49,6 +49,89 @@ final class ProcessRunnerTests: XCTestCase {
         wait(for: [done], timeout: 3)
     }
 
+    func testLimitsLargeOutputOnBothStreams() {
+        for (command, stream) in [("/usr/bin/yes", "Standard output"),
+                                  ("/bin/sh -c 'exec /usr/bin/yes >&2'", "Standard error")] {
+            let done = expectation(description: "output limit")
+            let runner = ProcessRunner(environment: ProcessInfo.processInfo.environment, outputLimit: 4096)
+            runner.run(command: command, input: "") { result in
+                XCTAssertTrue(result.failed)
+                XCTAssertEqual(result.status, "Runtime Error")
+                XCTAssertTrue(result.stderr.contains("\(stream) exceeded the 4096 bytes limit."))
+                XCTAssertLessThanOrEqual(result.stdout.utf8.count, 4096)
+                XCTAssertLessThanOrEqual(result.stderr.utf8.count, 4096 + 100)
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 3)
+        }
+    }
+
+    func testAcceptsOutputExactlyAtLimit() {
+        let done = expectation(description: "output at limit")
+        let runner = ProcessRunner(environment: ProcessInfo.processInfo.environment, outputLimit: 4096)
+        runner.run(command: "/usr/bin/head -c 4096 /dev/zero", input: "") { result in
+            XCTAssertEqual(result.stdout.utf8.count, 4096)
+            XCTAssertEqual(result.status, "OK")
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 3)
+    }
+
+    func testCommandCanCloseStdinBeforeReadingLargeInput() {
+        let done = expectation(description: "command closed stdin")
+        let runner = ProcessRunner(environment: ProcessInfo.processInfo.environment)
+        runner.run(command: "/bin/sh -c 'exit 0'", input: String(repeating: "x", count: 1_000_000)) { result in
+            XCTAssertEqual(result.status, "OK")
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 3)
+    }
+
+    func testOverlappingRunDoesNotKeepEarlierStdinOpen() {
+        let earlier = expectation(description: "earlier run receives EOF")
+        let later = expectation(description: "later run finishes")
+        let runner = ProcessRunner(environment: ProcessInfo.processInfo.environment)
+        let input = String(repeating: "x", count: 1_000_000)
+        runner.run(command: "/bin/sh -c 'sleep 0.2; cat'", input: input) { result in
+            XCTAssertEqual(result.stdout, input)
+            XCTAssertEqual(result.status, "OK")
+            earlier.fulfill()
+        }
+        runner.run(command: "/bin/sleep 4", input: "") { result in
+            XCTAssertEqual(result.status, "OK")
+            later.fulfill()
+        }
+        wait(for: [earlier], timeout: 3)
+        wait(for: [later], timeout: 5)
+    }
+
+    func testCleansUpBackgroundChildrenAfterLeaderExits() {
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: marker) }
+        let done = expectation(description: "leader exited")
+        let runner = ProcessRunner(environment: ProcessInfo.processInfo.environment)
+        runner.run(command: "/bin/sh -c \"(sleep 1; /usr/bin/touch '\(marker.path)') >/dev/null 2>&1 &\"", input: "") { result in
+            XCTAssertEqual(result.status, "OK")
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 3)
+        let afterChild = expectation(description: "background child would have finished")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1.3) { afterChild.fulfill() }
+        wait(for: [afterChild], timeout: 3)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    func testReadsOutputFromChildrenBeforeCleanup() {
+        let done = expectation(description: "child output")
+        let runner = ProcessRunner(environment: ProcessInfo.processInfo.environment)
+        runner.run(command: "/bin/sh -c '(sleep 0.2; printf child) &'", input: "") { result in
+            XCTAssertEqual(result.stdout, "child")
+            XCTAssertEqual(result.status, "OK")
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 3)
+    }
+
     func testTimeoutStopsProcessGroup() {
         let done = expectation(description: "timeout")
         let runner = ProcessRunner(environment: ProcessInfo.processInfo.environment)

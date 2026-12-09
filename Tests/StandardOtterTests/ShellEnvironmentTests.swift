@@ -33,6 +33,21 @@ final class ShellEnvironmentTests: XCTestCase {
         wait(for: [done], timeout: 5)
     }
 
+    func testTimesOutWhenShellChildKeepsOutputOpen() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try "(sleep 1; /usr/bin/touch \"$HOME/leaked\") &\n".write(to: home.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
+        let initial = ["HOME": home.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        let start = ProcessInfo.processInfo.systemUptime
+        XCTAssertEqual(ShellEnvironment.load(initial: initial, timeout: 0.3), initial)
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 2)
+        let afterChild = expectation(description: "background child would have finished")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1.3) { afterChild.fulfill() }
+        wait(for: [afterChild], timeout: 3)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent("leaked").path))
+    }
+
     func testFallsBackToInitialEnvironmentIfShellExits() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }

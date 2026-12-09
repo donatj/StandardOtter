@@ -68,24 +68,27 @@ final class WindowModel: ObservableObject {
 }
 
 enum ShellEnvironment {
-    static func load(initial: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
-        let process = Process()
-        process.environment = initial
-        let pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+    static func load(initial: [String: String] = ProcessInfo.processInfo.environment,
+                     timeout: TimeInterval = 5) -> [String: String] {
         let marker = "STANDARD_OTTER_ENV_" + UUID().uuidString
-        process.arguments = ["--login", "-c", "if [ -f ~/.zshrc ]; then source ~/.zshrc; fi; printf '\\0%s\\0' '\(marker)'; /usr/bin/env -0"]
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return initial }
-        let timeout = DispatchWorkItem { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: timeout)
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        timeout.cancel()
+        let command = "if [ -f ~/.zshrc ]; then source ~/.zshrc; fi; printf '\\0%s\\0' '\(marker)'; /usr/bin/env -0"
+        let runner = ProcessRunner(environment: initial, timeout: timeout)
+        let done = DispatchSemaphore(value: 0)
+        var result: RunResult?
+        runner.run(executable: "/bin/zsh", arguments: ["/bin/zsh", "--login", "-c", command], input: "",
+                   completionQueue: .global()) { value in
+            result = value
+            done.signal()
+        }
+        guard done.wait(timeout: .now() + timeout + 1) == .success else {
+            runner.stopAll()
+            return initial
+        }
+        guard let result, !result.failed else { return initial }
+        let data = Data(result.stdout.utf8)
         // Startup files may print text before the environment.
         let delimiter = Data("\0\(marker)\0".utf8)
-        guard process.terminationStatus == 0, let start = data.range(of: delimiter)?.upperBound else { return initial }
+        guard let start = data.range(of: delimiter)?.upperBound else { return initial }
         var environment = initial
         for entry in String(decoding: data[start...], as: UTF8.self).split(separator: "\0") {
             guard let separator = entry.firstIndex(of: "=") else { continue }
