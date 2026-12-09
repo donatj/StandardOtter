@@ -22,6 +22,9 @@ enum CommandLineParser {
         var started = false
         for character in source {
             if escaped {
+                if quote == "\"" && character != "\"" && character != "\\" {
+                    current.append("\\")
+                }
                 current.append(character)
                 escaped = false
                 started = true

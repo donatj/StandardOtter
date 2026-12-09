@@ -8,6 +8,10 @@ final class CommandLineTests: XCTestCase {
     func testOperatorsAreLiteralArguments() throws {
         XCTAssertEqual(try CommandLineParser.parse("cat | wc > file"), ["cat", "|", "wc", ">", "file"])
     }
+    func testBackslashesInsideDoubleQuotes() throws {
+        XCTAssertEqual(try CommandLineParser.parse(#"grep "\." "say \"hi\"" "a\\b""#),
+                       ["grep", #"\."#, #"say "hi""#, #"a\b"#])
+    }
     func testUnfinishedInputIsAnError() {
         XCTAssertThrowsError(try CommandLineParser.parse("grep 'unfinished"))
         XCTAssertThrowsError(try CommandLineParser.parse("grep trailing\\"))

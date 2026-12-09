@@ -99,17 +99,31 @@ struct MultilineTabHandler: NSViewRepresentable {
             guard let view, event.window === view.window, event.keyCode == 48,
                   event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty,
                   let editor = event.window?.firstResponder as? NSTextView, editor.isEditable,
-                  let range = editor.selectedRanges.first?.rangeValue, range.length > 0,
-                  NSMaxRange(range) <= (editor.string as NSString).length,
-                  (editor.string as NSString).substring(with: range).contains("\n"),
                   editor.responds(to: #selector(CodeEditorActions.shiftRight(_:))) else { return event }
-            let originalLength = (editor.string as NSString).length
+            let text = editor.string as NSString
+            let ranges = editor.selectedRanges.map(\.rangeValue)
+            guard ranges.allSatisfy({ $0.location != NSNotFound && NSMaxRange($0) <= text.length }),
+                  ranges.contains(where: { text.substring(with: $0).rangeOfCharacter(from: .newlines) != nil })
+            else { return event }
+            var insertions: [Int] = []
+            for range in ranges {
+                let last = range.length == 0 ? range.location : NSMaxRange(range) - 1
+                var line = text.lineRange(for: NSRange(location: range.location, length: 0))
+                while true {
+                    insertions.append(line.location)
+                    let next = NSMaxRange(line)
+                    if next > last || next >= text.length || next <= line.location { break }
+                    line = text.lineRange(for: NSRange(location: next, length: 0))
+                }
+            }
             _ = NSApp.sendAction(#selector(CodeEditorActions.shiftRight(_:)), to: editor, from: nil)
-            // The editor inserts literal tabs, but its indent action adjusts the selection
-            // as if each tab were two characters wide. Correct the resulting range.
-            let inserted = (editor.string as NSString).length - originalLength
-            if inserted > 0 {
-                editor.setSelectedRange(NSRange(location: range.location + 1, length: range.length + inserted - 1))
+            // The editor adjusts selections as if each tab were two characters wide.
+            if (editor.string as NSString).length - text.length == insertions.count {
+                editor.selectedRanges = ranges.map { range in
+                    let start = range.location + insertions.filter { $0 <= range.location }.count
+                    let end = NSMaxRange(range) + insertions.filter { $0 < NSMaxRange(range) }.count
+                    return NSValue(range: NSRange(location: start, length: max(0, end - start)))
+                }
             }
             return nil
         }

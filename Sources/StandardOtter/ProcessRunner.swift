@@ -29,6 +29,7 @@ final class ProcessRunner {
             guard let pid = runs[id]?.pid else { continue }
             runs[id]?.stopped = true
             _ = killpg(pid, SIGKILL)
+            _ = kill(pid, SIGKILL)
         }
         lock.unlock()
     }
@@ -179,6 +180,7 @@ final class ProcessRunner {
         lock.lock()
         runs.removeValue(forKey: id)
         _ = killpg(pid, SIGKILL)
+        _ = kill(pid, SIGKILL)
         lock.unlock()
         var status: Int32 = 0
         while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
@@ -198,10 +200,14 @@ final class ProcessRunner {
     }
 
     private func resolve(_ command: String) -> String? {
-        if command.contains("/") { return access(command, X_OK) == 0 ? command : nil }
+        func isExecutableFile(_ path: String) -> Bool {
+            var info = stat()
+            return stat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG && access(path, X_OK) == 0
+        }
+        if command.contains("/") { return isExecutableFile(command) ? command : nil }
         for directory in (environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":", omittingEmptySubsequences: false) {
             let path = "\(directory.isEmpty ? "." : String(directory))/\(command)"
-            if access(path, X_OK) == 0 { return path }
+            if isExecutableFile(path) { return path }
         }
         return nil
     }

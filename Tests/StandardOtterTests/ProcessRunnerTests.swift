@@ -1,7 +1,38 @@
 import XCTest
+import Darwin
 @testable import StandardOtter
 
 final class ProcessRunnerTests: XCTestCase {
+    func testPathSkipsDirectoriesNamedLikeCommands() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = root.appendingPathComponent("first")
+        let second = root.appendingPathComponent("second")
+        try FileManager.default.createDirectory(at: first.appendingPathComponent("example"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        let executable = second.appendingPathComponent("example")
+        try "#!/bin/sh\nprintf found\n".write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        let done = expectation(description: "command found")
+        ProcessRunner(environment: ["PATH": "\(first.path):\(second.path)"]).run(command: "example", input: "") { result in
+            XCTAssertEqual(result.stdout, "found")
+            XCTAssertEqual(result.status, "OK")
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 3)
+    }
+
+    func testTimeoutStopsLeaderThatChangesProcessGroup() {
+        let done = expectation(description: "escaped leader stopped")
+        let runner = ProcessRunner(environment: ProcessInfo.processInfo.environment, timeout: 0.4)
+        let script = "POSIX::setpgid(0, $ARGV[0]) == 0 or die; print STDOUT 'escaped'; STDOUT->flush; sleep 30"
+        runner.run(executable: "/usr/bin/perl", arguments: ["perl", "-MPOSIX", "-MIO::Handle", "-e", script, "\(getpgrp())"], input: "") { result in
+            XCTAssertEqual(result.stdout, "escaped")
+            XCTAssertTrue(result.stderr.contains("Timeout"))
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 3)
+    }
     func testLargeInputAndBothOutputStreams() {
         let done = expectation(description: "command finished")
         let runner = ProcessRunner(environment: ProcessInfo.processInfo.environment)

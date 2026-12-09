@@ -26,6 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var saveTask: DispatchWorkItem?
     private var quitting = false
     private var restoring = true
+    private var pendingNewWindows = 0
+    private let shellEnvironment = ShellEnvironment()
+    private let saveQueue = DispatchQueue(label: "StandardOtter.session-save")
     private let sessionURL: URL = {
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Standard Otter", isDirectory: true)
@@ -34,15 +37,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGPIPE, SIG_IGN)
+        let shellEnvironment = shellEnvironment
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let environment = ShellEnvironment.load()
+            let environment = shellEnvironment.load()
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, !self.quitting else { return }
                 self.environment = environment
                 let saved = self.load()
                 if saved.isEmpty { self.createWindow(SavedWindow()) }
                 else { for window in saved { self.createWindow(window) } }
                 self.restoring = false
+                let pending = self.pendingNewWindows
+                self.pendingNewWindows = 0
+                for _ in 0..<pending { self.createWindow(SavedWindow()) }
             }
         }
     }
@@ -65,11 +72,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard !quitting else { return }
         quitting = true
         saveTask?.cancel()
+        shellEnvironment.stop()
         if !restoring { save() }
         for (_, model) in windows.values { model.stop() }
+        saveQueue.sync {}
     }
 
-    func newWindow() { createWindow(SavedWindow()) }
+    func newWindow() {
+        guard !quitting else { return }
+        if restoring { pendingNewWindows += 1 }
+        else { createWindow(SavedWindow()) }
+    }
 
     private func createWindow(_ state: SavedWindow) {
         let model = WindowModel(state: state, environment: environment)
@@ -123,10 +136,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             state.frame = NSStringFromRect(window.frame)
             return state
         }
-        do {
-            try FileManager.default.createDirectory(at: sessionURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(saved).write(to: sessionURL, options: .atomic)
-        } catch { NSLog("Could not save session: %@", error.localizedDescription) }
+        let url = sessionURL
+        saveQueue.async {
+            do {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try JSONEncoder().encode(saved).write(to: url, options: .atomic)
+            } catch { NSLog("Could not save session: %@", error.localizedDescription) }
+        }
     }
 
     private func load() -> [SavedWindow] {

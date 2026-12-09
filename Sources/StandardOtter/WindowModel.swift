@@ -67,19 +67,39 @@ final class WindowModel: ObservableObject {
     func stop() { work?.cancel(); generation += 1; runner.stopAll() }
 }
 
-enum ShellEnvironment {
-    static func load(initial: [String: String] = ProcessInfo.processInfo.environment,
-                     timeout: TimeInterval = 5) -> [String: String] {
+final class ShellEnvironment: @unchecked Sendable {
+    private let initial: [String: String]
+    private let timeout: TimeInterval
+    private let runner: ProcessRunner
+    private let lock = NSLock()
+    private var stopped = false
+
+    init(initial: [String: String] = ProcessInfo.processInfo.environment, timeout: TimeInterval = 5) {
+        self.initial = initial
+        self.timeout = timeout
+        self.runner = ProcessRunner(environment: initial, timeout: timeout)
+    }
+
+    func stop() {
+        lock.lock()
+        stopped = true
+        runner.stopAll()
+        lock.unlock()
+    }
+
+    func load() -> [String: String] {
         let marker = "STANDARD_OTTER_ENV_" + UUID().uuidString
         let command = "if [ -f ~/.zshrc ]; then source ~/.zshrc; fi; printf '\\0%s\\0' '\(marker)'; /usr/bin/env -0"
-        let runner = ProcessRunner(environment: initial, timeout: timeout)
         let done = DispatchSemaphore(value: 0)
         var result: RunResult?
+        lock.lock()
+        guard !stopped else { lock.unlock(); return initial }
         runner.run(executable: "/bin/zsh", arguments: ["/bin/zsh", "--login", "-c", command], input: "",
                    completionQueue: .global()) { value in
             result = value
             done.signal()
         }
+        lock.unlock()
         guard done.wait(timeout: .now() + timeout + 1) == .success else {
             runner.stopAll()
             return initial
