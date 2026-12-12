@@ -101,6 +101,7 @@ struct OutputView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
+        scroll.autohidesScrollers = true
         guard let view = scroll.documentView as? NSTextView else { return scroll }
         view.isEditable = false
         view.isSelectable = true
@@ -119,8 +120,8 @@ struct OutputView: NSViewRepresentable {
 
 /// Send Tab on a multiline selection to the editor's existing indent action.
 struct MultilineTabHandler: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
+    func makeNSView(context: Context) -> EditorAccessoryView {
+        let view = EditorAccessoryView()
         context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak view] event in
             guard let view, event.window === view.window, event.keyCode == 48,
                   event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty,
@@ -154,10 +155,47 @@ struct MultilineTabHandler: NSViewRepresentable {
         }
         return view
     }
-    func updateNSView(_ view: NSView, context: Context) {}
+    func updateNSView(_ view: EditorAccessoryView, context: Context) {
+        view.configureScrollView()
+    }
     func makeCoordinator() -> Coordinator { Coordinator() }
     final class Coordinator {
         var monitor: Any?
         deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+    }
+}
+
+/// Configure the editor's scroll view after SwiftUI attaches the background view.
+final class EditorAccessoryView: NSView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        DispatchQueue.main.async { [weak self] in self?.configureScrollView() }
+    }
+
+    func configureScrollView() {
+        var ancestor = superview
+        while let view = ancestor {
+            if let scroll = findEditorScrollView(in: view) {
+                guard !scroll.autohidesScrollers else { return }
+                scroll.autohidesScrollers = true
+                scroll.tile()
+                scroll.reflectScrolledClipView(scroll.contentView)
+                return
+            }
+            ancestor = view.superview
+        }
+    }
+
+    private func findEditorScrollView(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView,
+           let editor = scroll.documentView as? NSTextView,
+           editor.isEditable,
+           editor.responds(to: #selector(CodeEditorActions.shiftRight(_:))) {
+            return scroll
+        }
+        for child in view.subviews {
+            if let found = findEditorScrollView(in: child) { return found }
+        }
+        return nil
     }
 }
