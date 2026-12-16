@@ -5,7 +5,7 @@ NOTARY_PROFILE ?= notarytool-profile
 NOTARY_ARCHIVE := release/notarization.zip
 SIGNED_ARCHIVE := release/standard-otter-darwin.$(VERSION).zip
 
-.PHONY: build test run clean release signed-release
+.PHONY: build
 build:
 	rm -rf "$(APP)"
 	swift build -c release --arch arm64 --arch x86_64
@@ -27,15 +27,19 @@ build:
 	cp scripts/Info.plist "$(APP)/Contents/Info.plist"
 	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" "$(APP)/Contents/Info.plist"
 
+.PHONY: run
 run: build
 	open "$(APP)"
 
+.PHONY: test
 test:
 	swift test
 
+.PHONY: release
 release: build
 	tar -C release -cJf release/standard-otter-darwin.$(VERSION).tar.xz "Standard Otter.app"
 
+.PHONY: signed-release
 signed-release: build
 	rm -f "$(NOTARY_ARCHIVE)" "$(SIGNED_ARCHIVE)"
 	codesign --force --timestamp --options runtime --sign "$(CODESIGN_IDENTITY)" "$(APP)"
@@ -47,5 +51,6 @@ signed-release: build
 	ditto -c -k --keepParent "$(APP)" "$(SIGNED_ARCHIVE)"
 	rm -f "$(NOTARY_ARCHIVE)"
 
+.PHONY: clean
 clean:
 	rm -rf .build release
