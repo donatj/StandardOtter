@@ -37,10 +37,6 @@ test:
 
 .PHONY: release
 release: build
-	tar -C release -cJf release/standard-otter-darwin.$(VERSION).tar.xz "Standard Otter.app"
-
-.PHONY: signed-release
-signed-release: build
 	rm -f "$(NOTARY_ARCHIVE)" "$(SIGNED_ARCHIVE)"
 	codesign --force --timestamp --options runtime --sign "$(CODESIGN_IDENTITY)" "$(APP)"
 	codesign --verify --deep --strict --verbose=2 "$(APP)"

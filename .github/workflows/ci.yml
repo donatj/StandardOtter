@@ -8,9 +8,4 @@ jobs:
       - name: Test
         run: make test
       - name: Build
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            make release VERSION="${GITHUB_REF_NAME#v}"
-          else
-            make release
-          fi
+        run: make build
