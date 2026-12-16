@@ -1,8 +1,13 @@
 VERSION ?= 0.3.0
 APP := release/Standard Otter.app
+CODESIGN_IDENTITY ?= Developer ID Application: JESSE GORDON DONAT (NBWN497MH2)
+NOTARY_PROFILE ?= notarytool-profile
+NOTARY_ARCHIVE := release/notarization.zip
+SIGNED_ARCHIVE := release/standard-otter-darwin.$(VERSION).zip
 
-.PHONY: build test run clean release
+.PHONY: build test run clean release signed-release
 build:
+	rm -rf "$(APP)"
 	swift build -c release --arch arm64 --arch x86_64
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
 	@set -e; \
@@ -30,6 +35,17 @@ test:
 
 release: build
 	tar -C release -cJf release/standard-otter-darwin.$(VERSION).tar.xz "Standard Otter.app"
+
+signed-release: build
+	rm -f "$(NOTARY_ARCHIVE)" "$(SIGNED_ARCHIVE)"
+	codesign --force --timestamp --options runtime --sign "$(CODESIGN_IDENTITY)" "$(APP)"
+	codesign --verify --deep --strict --verbose=2 "$(APP)"
+	ditto -c -k --keepParent "$(APP)" "$(NOTARY_ARCHIVE)"
+	xcrun notarytool submit "$(NOTARY_ARCHIVE)" --keychain-profile "$(NOTARY_PROFILE)" --wait
+	xcrun stapler staple "$(APP)"
+	xcrun stapler validate "$(APP)"
+	ditto -c -k --keepParent "$(APP)" "$(SIGNED_ARCHIVE)"
+	rm -f "$(NOTARY_ARCHIVE)"
 
 clean:
 	rm -rf .build release
