@@ -14,7 +14,7 @@ make run
 
 `make build` builds the app. `make test` runs the tests.
 
-`make release` creates a signed, notarized ZIP. It requires a Developer ID Application certificate and a `notarytool` keychain profile.
+`make release` creates a disk image containing the signed, notarized app. It requires a Developer ID Application certificate and a `notarytool` keychain profile.
 
 ## Usage
 

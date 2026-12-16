@@ -4,7 +4,7 @@ APP := release/Standard Otter.app
 CODESIGN_IDENTITY ?= Developer ID Application: JESSE GORDON DONAT (NBWN497MH2)
 NOTARY_PROFILE ?= notarytool-profile
 NOTARY_ARCHIVE := release/notarization.zip
-SIGNED_ARCHIVE := release/standard-otter-darwin.$(HEAD).zip
+RELEASE_IMAGE := release/standard-otter-darwin.$(HEAD).dmg
 
 .PHONY: build
 build:
@@ -38,14 +38,14 @@ test:
 
 .PHONY: release
 release: build
-	rm -f "$(NOTARY_ARCHIVE)" "$(SIGNED_ARCHIVE)"
+	rm -f "$(NOTARY_ARCHIVE)" "$(RELEASE_IMAGE)"
 	codesign --force --timestamp --options runtime --sign "$(CODESIGN_IDENTITY)" "$(APP)"
 	codesign --verify --deep --strict --verbose=2 "$(APP)"
 	ditto -c -k --keepParent "$(APP)" "$(NOTARY_ARCHIVE)"
 	xcrun notarytool submit "$(NOTARY_ARCHIVE)" --keychain-profile "$(NOTARY_PROFILE)" --wait
 	xcrun stapler staple "$(APP)"
 	xcrun stapler validate "$(APP)"
-	ditto -c -k --keepParent "$(APP)" "$(SIGNED_ARCHIVE)"
+	hdiutil create -volname "Standard Otter" -srcfolder "$(APP)" -format UDZO "$(RELEASE_IMAGE)"
 	rm -f "$(NOTARY_ARCHIVE)"
 
 .PHONY: clean
