@@ -1,9 +1,10 @@
-VERSION ?= 0.3.0
+HEAD := $(shell git describe --tags 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo unknown)
+APP_VERSION := $(or $(shell git describe --tags 2>/dev/null | sed -nE 's/^v?([0-9]+\.[0-9]+\.[0-9]+)(-.*)?$$/\1/p'),0.0.0)
 APP := release/Standard Otter.app
 CODESIGN_IDENTITY ?= Developer ID Application: JESSE GORDON DONAT (NBWN497MH2)
 NOTARY_PROFILE ?= notarytool-profile
 NOTARY_ARCHIVE := release/notarization.zip
-SIGNED_ARCHIVE := release/standard-otter-darwin.$(VERSION).zip
+SIGNED_ARCHIVE := release/standard-otter-darwin.$(HEAD).zip
 
 .PHONY: build
 build:
@@ -25,7 +26,7 @@ build:
 	rm -f .build/icon-resources/StandardOtter.icns "$(APP)/Contents/Resources/StandardOtter.icns"
 	cp .build/icon-resources/Assets.car "$(APP)/Contents/Resources/Assets.car"
 	cp scripts/Info.plist "$(APP)/Contents/Info.plist"
-	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" "$(APP)/Contents/Info.plist"
+	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(APP_VERSION)" "$(APP)/Contents/Info.plist"
 
 .PHONY: run
 run: build

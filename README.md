@@ -17,10 +17,10 @@ make run
 To create a signed and notarized release on your Mac:
 
 ```sh
-make release VERSION=0.3.0
+make release
 ```
 
-This creates `release/standard-otter-darwin.0.3.0.zip`. It requires a Developer ID Application certificate with its private key and a `notarytool` keychain profile. The default identity and profile match the imgdedup release process. Override them with `CODESIGN_IDENTITY` and `NOTARY_PROFILE` if needed. The command submits the app to Apple for notarization and attaches the ticket. Upload the resulting ZIP to the GitHub release manually. GitHub Actions builds the app for checks but does not publish releases.
+This creates a ZIP in `release` named with the Git description of the current commit. The name uses the nearest tag and commit count, or the short commit hash if there are no tags. Without Git history, it uses `unknown`. The app version uses the numeric part of the tag, or `0.0.0` if the nearest tag is not a numeric version. It requires a Developer ID Application certificate with its private key and a `notarytool` keychain profile. The default identity and profile match the imgdedup release process. Override them with `CODESIGN_IDENTITY` and `NOTARY_PROFILE` if needed. The command submits the app to Apple for notarization and attaches the ticket. Upload the resulting ZIP to the GitHub release manually. GitHub Actions builds the app for checks but does not publish releases.
 
 ## Usage
 
