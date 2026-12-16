@@ -3,6 +3,18 @@ import Darwin
 @testable import StandardOtter
 
 final class ProcessRunnerTests: XCTestCase {
+    func testCommandCanReceiveAlarmSignal() {
+        let done = expectation(description: "alarm delivered")
+        let runner = ProcessRunner(environment: ProcessInfo.processInfo.environment, timeout: 4)
+        let script = "$SIG{ALRM} = sub { print 'alarm'; exit 0 }; alarm 1; sleep 6; exit 1"
+        runner.run(executable: "/usr/bin/perl", arguments: ["perl", "-e", script], input: "") { result in
+            XCTAssertEqual(result.stdout, "alarm")
+            XCTAssertEqual(result.status, "OK")
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 6)
+    }
+
     func testStoppingDuringLookupCompletesWithoutStartingCommand() {
         let entered = expectation(description: "lookup entered")
         let done = expectation(description: "stopped while starting")
