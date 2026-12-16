@@ -12,15 +12,9 @@ Standard Otter is a native macOS app. It requires macOS 26 or later and Xcode 26
 make run
 ```
 
-`make test` runs the tests. `make build` builds the app for Apple silicon and Intel Macs.
+`make build` builds the app. `make test` runs the tests.
 
-To create a signed and notarized release on your Mac:
-
-```sh
-make release
-```
-
-This creates a ZIP in `release` named with the Git description of the current commit. The name uses the nearest tag and commit count, or the short commit hash if there are no tags. Without Git history, it uses `unknown`. The app version uses the numeric part of the tag, or `0.0.0` if the nearest tag is not a numeric version. It requires a Developer ID Application certificate with its private key and a `notarytool` keychain profile. The default identity and profile match the imgdedup release process. Override them with `CODESIGN_IDENTITY` and `NOTARY_PROFILE` if needed. The command submits the app to Apple for notarization and attaches the ticket. Upload the resulting ZIP to the GitHub release manually. GitHub Actions builds the app for checks but does not publish releases.
+`make release` creates a signed, notarized ZIP. It requires a Developer ID Application certificate and a `notarytool` keychain profile.
 
 ## Usage
 
