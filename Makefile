@@ -1,6 +1,5 @@
-HEAD := $(shell git describe --tags 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo unknown)
+HEAD=$(shell git describe --tags 2> /dev/null  || git rev-parse --short HEAD)
 DIRTY := $(shell test $$(git status --porcelain --untracked-files=normal 2>/dev/null | wc -l) -eq 0 || echo -dirty)
-GIT_VERSION := $(shell git describe --tags 2>/dev/null | sed -nE 's/^v?([0-9]+\.[0-9]+\.[0-9]+)(-.*)?$$/\1/p')
 APP := release/Standard Otter.app
 CODESIGN_IDENTITY ?= Developer ID Application: JESSE GORDON DONAT (NBWN497MH2)
 NOTARY_PROFILE ?= notarytool-profile
@@ -9,7 +8,7 @@ RELEASE_IMAGE := release/standard-otter-darwin.$(HEAD)$(DIRTY).dmg
 
 .PHONY: build
 build:
-	@test -n "$(GIT_VERSION)" || { echo "Could not determine version from Git tags." >&2; exit 1; }
+	@test -n "$(HEAD)" || { echo "Could not determine version from Git." >&2; exit 1; }
 	rm -rf "$(APP)"
 	swift build -c release --arch arm64 --arch x86_64
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
@@ -28,7 +27,7 @@ build:
 	rm -f .build/icon-resources/StandardOtter.icns "$(APP)/Contents/Resources/StandardOtter.icns"
 	cp .build/icon-resources/Assets.car "$(APP)/Contents/Resources/Assets.car"
 	cp scripts/Info.plist "$(APP)/Contents/Info.plist"
-	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(GIT_VERSION)" "$(APP)/Contents/Info.plist"
+	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(patsubst v%,%,$(HEAD))" "$(APP)/Contents/Info.plist"
 
 .PHONY: run
 run: build
