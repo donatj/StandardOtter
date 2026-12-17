@@ -27,7 +27,7 @@ build:
 	rm -f .build/icon-resources/StandardOtter.icns "$(APP)/Contents/Resources/StandardOtter.icns"
 	cp .build/icon-resources/Assets.car "$(APP)/Contents/Resources/Assets.car"
 	cp scripts/Info.plist "$(APP)/Contents/Info.plist"
-	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(patsubst v%,%,$(HEAD))" "$(APP)/Contents/Info.plist"
+	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(patsubst v%,%,$(firstword $(subst -, ,$(HEAD))))" "$(APP)/Contents/Info.plist"
 
 .PHONY: run
 run: build
