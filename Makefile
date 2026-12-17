@@ -3,8 +3,8 @@ APP_VERSION := $(or $(shell git describe --tags 2>/dev/null | sed -nE 's/^v?([0-
 APP := release/Standard Otter.app
 CODESIGN_IDENTITY ?= Developer ID Application: JESSE GORDON DONAT (NBWN497MH2)
 NOTARY_PROFILE ?= notarytool-profile
-NOTARY_ARCHIVE := release/notarization.zip
-SIGNED_ARCHIVE := release/standard-otter-darwin.$(HEAD).zip
+NOTARY_IMAGE := release/notarization.dmg
+RELEASE_IMAGE := release/standard-otter-darwin.$(HEAD).dmg
 
 .PHONY: build
 build:
@@ -38,15 +38,16 @@ test:
 
 .PHONY: release
 release: build
-	rm -f "$(NOTARY_ARCHIVE)" "$(SIGNED_ARCHIVE)"
+	rm -f "$(NOTARY_IMAGE)" "$(RELEASE_IMAGE)"
 	codesign --force --timestamp --options runtime --sign "$(CODESIGN_IDENTITY)" "$(APP)"
 	codesign --verify --deep --strict --verbose=2 "$(APP)"
-	ditto -c -k --keepParent "$(APP)" "$(NOTARY_ARCHIVE)"
-	xcrun notarytool submit "$(NOTARY_ARCHIVE)" --keychain-profile "$(NOTARY_PROFILE)" --wait
-	xcrun stapler staple "$(APP)"
-	xcrun stapler validate "$(APP)"
-	ditto -c -k --keepParent "$(APP)" "$(SIGNED_ARCHIVE)"
-	rm -f "$(NOTARY_ARCHIVE)"
+	hdiutil create -volname "Standard Otter" -srcfolder "$(APP)" -format UDZO "$(NOTARY_IMAGE)"
+	codesign --timestamp --sign "$(CODESIGN_IDENTITY)" --identifier com.donatstudios.StandardOtter.dmg "$(NOTARY_IMAGE)"
+	codesign --verify --strict --verbose=2 "$(NOTARY_IMAGE)"
+	xcrun notarytool submit "$(NOTARY_IMAGE)" --keychain-profile "$(NOTARY_PROFILE)" --wait
+	xcrun stapler staple "$(NOTARY_IMAGE)"
+	xcrun stapler validate "$(NOTARY_IMAGE)"
+	mv "$(NOTARY_IMAGE)" "$(RELEASE_IMAGE)"
 
 .PHONY: clean
 clean:
