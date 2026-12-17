@@ -14,7 +14,7 @@ make run
 
 `make build` builds the app. `make test` runs the tests.
 
-`make release` creates a signed, notarized disk image containing the app. It requires a Developer ID Application certificate and a `notarytool` keychain profile. The image name includes the Git revision and ends in `-dirty.dmg` when the working tree has changes.
+`make release` creates a signed, notarized disk image containing the app. It requires a Developer ID Application certificate and a `notarytool` keychain profile. The image name includes the Git revision and ends in `(dirty).dmg` when the working tree has changes.
 
 ## Usage
 

@@ -1,5 +1,5 @@
 HEAD=$(shell git describe --tags 2> /dev/null  || git rev-parse --short HEAD)
-DIRTY := $(shell test $$(git status --porcelain --untracked-files=normal 2>/dev/null | wc -l) -eq 0 || echo -dirty)
+DIRTY=$(shell test $(shell git status --porcelain | wc -l) -eq 0 || echo '(dirty)')
 APP := release/Standard Otter.app
 CODESIGN_IDENTITY ?= Developer ID Application: JESSE GORDON DONAT (NBWN497MH2)
 NOTARY_PROFILE ?= notarytool-profile
