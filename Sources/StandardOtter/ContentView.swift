@@ -17,7 +17,7 @@ struct ContentView: View {
                 .environment(\.codeEditorTheme, scheme == .dark ? Theme.defaultDark : Theme.defaultLight)
                 .environment(\.codeEditorLayoutConfiguration, .init(showMinimap: false, wrapText: false))
                 .environment(\.codeEditorIndentationConfiguration, .init(preference: .preferTabs, tabWidth: 4, indentWidth: 4, tabKey: .insertsTab, indentOnReturn: false))
-                .background(MultilineTabHandler())
+                .background(EditorKeyHandler())
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 VStack(spacing: 1) {
                     OutputView(text: model.state.stdout, failed: model.state.failed, waiting: model.waiting)
@@ -118,15 +118,21 @@ struct OutputView: NSViewRepresentable {
     }
 }
 
-/// Send Tab on a multiline selection to the editor's existing indent action.
-struct MultilineTabHandler: NSViewRepresentable {
+/// Handle the editor's first Return and multiline Tab behavior.
+struct EditorKeyHandler: NSViewRepresentable {
     func makeNSView(context: Context) -> EditorAccessoryView {
         let view = EditorAccessoryView()
         context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak view] event in
-            guard let view, event.window === view.window, event.keyCode == 48,
+            guard let view, event.window === view.window,
                   event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty,
                   let editor = event.window?.firstResponder as? NSTextView, editor.isEditable,
                   editor.responds(to: #selector(CodeEditorActions.shiftRight(_:))) else { return event }
+            if (event.keyCode == 36 || event.keyCode == 76), editor.string.isEmpty, !editor.hasMarkedText() {
+                // The editor's first Return otherwise inserts a newline with the wrong font.
+                editor.insertText("\n", replacementRange: editor.selectedRange())
+                return nil
+            }
+            guard event.keyCode == 48 else { return event }
             let text = editor.string as NSString
             let ranges = editor.selectedRanges.map(\.rangeValue)
             guard ranges.allSatisfy({ $0.location != NSNotFound && NSMaxRange($0) <= text.length }),
