@@ -1,8 +1,15 @@
-VERSION ?= 0.3.0
+HEAD=$(shell git describe --tags 2> /dev/null  || git rev-parse --short HEAD)
+DIRTY=$(shell test $(shell git status --porcelain | wc -l) -eq 0 || echo '(dirty)')
 APP := release/Standard Otter.app
+CODESIGN_IDENTITY ?= Developer ID Application: JESSE GORDON DONAT (NBWN497MH2)
+NOTARY_PROFILE ?= notarytool-profile
+NOTARY_IMAGE := release/notarization.dmg
+RELEASE_IMAGE := release/standard-otter-darwin.$(HEAD)$(DIRTY).dmg
 
-.PHONY: build test run clean release
+.PHONY: build
 build:
+	@test -n "$(HEAD)" || { echo "Could not determine version from Git." >&2; exit 1; }
+	rm -rf "$(APP)"
 	swift build -c release --arch arm64 --arch x86_64
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
 	@set -e; \
@@ -20,16 +27,29 @@ build:
 	rm -f .build/icon-resources/StandardOtter.icns "$(APP)/Contents/Resources/StandardOtter.icns"
 	cp .build/icon-resources/Assets.car "$(APP)/Contents/Resources/Assets.car"
 	cp scripts/Info.plist "$(APP)/Contents/Info.plist"
-	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" "$(APP)/Contents/Info.plist"
+	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(patsubst v%,%,$(firstword $(subst -, ,$(HEAD))))" "$(APP)/Contents/Info.plist"
 
+.PHONY: run
 run: build
 	open "$(APP)"
 
+.PHONY: test
 test:
 	swift test
 
+.PHONY: release
 release: build
-	tar -C release -cJf release/standard-otter-darwin.$(VERSION).tar.xz "Standard Otter.app"
+	rm -f "$(NOTARY_IMAGE)"
+	codesign --force --timestamp --options runtime --sign "$(CODESIGN_IDENTITY)" "$(APP)"
+	codesign --verify --deep --strict --verbose=2 "$(APP)"
+	hdiutil create -volname "Standard Otter" -srcfolder "$(APP)" -format UDZO "$(NOTARY_IMAGE)"
+	codesign --timestamp --sign "$(CODESIGN_IDENTITY)" --identifier com.donatstudios.StandardOtter.dmg "$(NOTARY_IMAGE)"
+	codesign --verify --strict --verbose=2 "$(NOTARY_IMAGE)"
+	xcrun notarytool submit "$(NOTARY_IMAGE)" --keychain-profile "$(NOTARY_PROFILE)" --wait
+	xcrun stapler staple "$(NOTARY_IMAGE)"
+	xcrun stapler validate "$(NOTARY_IMAGE)"
+	mv "$(NOTARY_IMAGE)" "$(RELEASE_IMAGE)"
 
+.PHONY: clean
 clean:
 	rm -rf .build release

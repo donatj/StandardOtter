@@ -6,13 +6,15 @@ Run a command with text on standard input. Edit the input to run it again. Stand
 
 ## Build and run
 
-Standard Otter is a native macOS app. It requires macOS 26 or later and Xcode 26 or later.
+Standard Otter is a native macOS app. It requires macOS 26 or later and Xcode 26 or later. Builds require a Git checkout.
 
 ```sh
 make run
 ```
 
-`make test` runs the tests. `make release` builds a universal app archive for Apple silicon and Intel Macs. The archive is not signed or notarized.
+`make build` builds the app. `make test` runs the tests.
+
+`make release` creates a signed, notarized disk image containing the app. It requires a Developer ID Application certificate and a `notarytool` keychain profile. The image name includes the Git revision and ends in `(dirty).dmg` when the working tree has changes.
 
 ## Usage
 

@@ -5,17 +5,9 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - name: Test
         run: make test
       - name: Build
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            make release VERSION="${GITHUB_REF_NAME#v}"
-          else
-            make release
-          fi
-      - name: Release
-        uses: softprops/action-gh-release@v3
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: release/*.xz
+        run: make build
