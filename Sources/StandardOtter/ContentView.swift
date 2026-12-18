@@ -118,45 +118,18 @@ struct OutputView: NSViewRepresentable {
     }
 }
 
-/// Handle the editor's first Return and multiline Tab behavior.
+/// Preserve the editor font when Return is pressed in an empty document.
 struct EditorKeyHandler: NSViewRepresentable {
     func makeNSView(context: Context) -> EditorAccessoryView {
         let view = EditorAccessoryView()
         context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak view] event in
-            guard let view, event.window === view.window,
+            guard let view, event.window === view.window, (event.keyCode == 36 || event.keyCode == 76),
                   event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty,
                   let editor = event.window?.firstResponder as? NSTextView, editor.isEditable,
-                  editor.responds(to: #selector(CodeEditorActions.shiftRight(_:))) else { return event }
-            if (event.keyCode == 36 || event.keyCode == 76), editor.string.isEmpty, !editor.hasMarkedText() {
-                // The editor's first Return otherwise inserts a newline with the wrong font.
-                editor.insertText("\n", replacementRange: editor.selectedRange())
-                return nil
-            }
-            guard event.keyCode == 48 else { return event }
-            let text = editor.string as NSString
-            let ranges = editor.selectedRanges.map(\.rangeValue)
-            guard ranges.allSatisfy({ $0.location != NSNotFound && NSMaxRange($0) <= text.length }),
-                  ranges.contains(where: { text.substring(with: $0).rangeOfCharacter(from: .newlines) != nil })
-            else { return event }
-            var insertions: [Int] = []
-            for range in ranges {
-                let last = range.length == 0 ? range.location : NSMaxRange(range) - 1
-                var line = text.lineRange(for: NSRange(location: range.location, length: 0))
-                while true {
-                    insertions.append(line.location)
-                    let next = NSMaxRange(line)
-                    if next > last || next >= text.length || next <= line.location { break }
-                    line = text.lineRange(for: NSRange(location: next, length: 0))
-                }
-            }
-            _ = NSApp.sendAction(#selector(CodeEditorActions.shiftRight(_:)), to: editor, from: nil)
-            // The editor adjusts selections as if each tab were two characters wide.
-            guard (editor.string as NSString).length - text.length == insertions.count else { return nil }
-            editor.selectedRanges = ranges.map { range in
-                let start = range.location + insertions.filter { $0 <= range.location }.count
-                let end = NSMaxRange(range) + insertions.filter { $0 < NSMaxRange(range) }.count
-                return NSValue(range: NSRange(location: start, length: max(0, end - start)))
-            }
+                  editor.responds(to: #selector(CodeEditorActions.shiftRight(_:))),
+                  editor.string.isEmpty, !editor.hasMarkedText() else { return event }
+            // The editor's first Return otherwise inserts a newline with the wrong font.
+            editor.insertText("\n", replacementRange: editor.selectedRange())
             return nil
         }
         return view

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import CodeEditorView
 
 @main
 struct StandardOtterApp: App {
@@ -10,6 +11,7 @@ struct StandardOtterApp: App {
             .defaultLaunchBehavior(.suppressed)
             .restorationBehavior(.disabled)
             .commands {
+                CodeEditingCommands()
                 CommandGroup(replacing: .appSettings) { }
                 CommandGroup(replacing: .newItem) {
                     Button("New Window") { delegate.newWindow() }

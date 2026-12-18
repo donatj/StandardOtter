@@ -18,6 +18,8 @@ make run
 
 ## Usage
 
+Select lines and use Editor → Shift Right (Command-]) to indent them. Tab inserts a literal tab and replaces selected text.
+
 Enter a command and its arguments at the bottom of the window. A blank command uses `cat`. Quoted arguments and backslash escapes are supported. The command is launched directly. Pipes, redirects, shell expansion, aliases, and shell functions are not interpreted.
 
 The command runs 700 milliseconds after an input edit. Editing the command alone does not start a run. Use the Run button to run the current command immediately. Each run has a five-second timeout. A run stops if standard output or standard error exceeds 8 MiB. Open run options to choose whether a new run stops earlier runs. By default earlier runs finish silently. Only the newest run updates the output.
