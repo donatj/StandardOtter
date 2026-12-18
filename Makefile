@@ -39,7 +39,7 @@ test:
 
 .PHONY: release
 release: build
-	rm -f "$(NOTARY_IMAGE)" "$(RELEASE_IMAGE)"
+	rm -f "$(NOTARY_IMAGE)"
 	codesign --force --timestamp --options runtime --sign "$(CODESIGN_IDENTITY)" "$(APP)"
 	codesign --verify --deep --strict --verbose=2 "$(APP)"
 	hdiutil create -volname "Standard Otter" -srcfolder "$(APP)" -format UDZO "$(NOTARY_IMAGE)"
